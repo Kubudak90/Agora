@@ -6,12 +6,17 @@ import {
   createChallengeExecution,
   createCsvTableEvaluationContract,
   createCsvTableSubmissionContract,
+  createJsonFileEvaluationContract,
+  createJsonFileSubmissionContract,
+  createOpaqueFileEvaluationContract,
+  createOpaqueFileSubmissionContract,
 } from "@agora/common";
 import {
   type AuthoringStepResult,
   stepFailure,
   stepOk,
 } from "./authoring-step.js";
+import { inferArtifactFileExtension } from "./authoring-artifacts.js";
 
 export interface ResolvedAuthoringArtifacts {
   resolvedArtifacts: Array<
@@ -20,7 +25,10 @@ export interface ResolvedAuthoringArtifacts {
       visibility: "public" | "private";
     }
   >;
-  submissionContract: ReturnType<typeof createCsvTableSubmissionContract>;
+  submissionContract:
+    | ReturnType<typeof createCsvTableSubmissionContract>
+    | ReturnType<typeof createJsonFileSubmissionContract>
+    | ReturnType<typeof createOpaqueFileSubmissionContract>;
   execution: ReturnType<typeof createChallengeExecution>;
 }
 
@@ -44,13 +52,30 @@ function resolveEvaluationArtifactIndex(input: {
   );
 }
 
+function resolveArtifactIndexById(input: {
+  uploadedArtifacts: AuthoringArtifactOutput[];
+  artifactId?: string | null;
+}) {
+  if (!input.artifactId) {
+    return null;
+  }
+
+  return (
+    input.uploadedArtifacts.findIndex(
+      (artifact, index) => artifactId(artifact, index) === input.artifactId,
+    ) ?? -1
+  );
+}
+
 export function resolveAuthoringArtifactsResult(input: {
   uploadedArtifacts: AuthoringArtifactOutput[];
   evaluationArtifactId: string;
-  evaluationIdColumn: string;
-  evaluationValueColumn: string;
-  submissionIdColumn: string;
-  submissionValueColumn: string;
+  sampleSubmissionArtifactId?: string | null;
+  submissionKind: "csv_table" | "json_file" | "opaque_file";
+  evaluationIdColumn?: string | null;
+  evaluationValueColumn?: string | null;
+  submissionIdColumn?: string | null;
+  submissionValueColumn?: string | null;
   metric: string;
   comparator: OfficialScorerComparatorOutput;
   template: OfficialScorerTemplateIdOutput;
@@ -96,22 +121,125 @@ export function resolveAuthoringArtifactsResult(input: {
       warnings: [],
     });
   }
-  const detectedColumns = evaluationArtifact.detected_columns ?? [];
+  if (input.submissionKind === "csv_table") {
+    const detectedColumns = evaluationArtifact.detected_columns ?? [];
+    if (
+      !input.evaluationIdColumn ||
+      !input.evaluationValueColumn ||
+      !detectedColumns.includes(input.evaluationIdColumn) ||
+      !detectedColumns.includes(input.evaluationValueColumn)
+    ) {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_EVALUATION_COLUMNS_INVALID",
+        message:
+          "The selected evaluation file does not contain the chosen ID/value columns. Next step: pick columns that exist in the uploaded file and retry.",
+        nextAction: "pick columns that exist in the uploaded file and retry.",
+        blockingLayer: "input",
+        field: "execution",
+        missingFields: [],
+        candidateValues: [],
+        reasonCodes: ["evaluation_columns_invalid"],
+        warnings: [],
+      });
+    }
+  }
+
+  const sampleSubmissionArtifactIndex =
+    input.submissionKind === "opaque_file"
+      ? resolveArtifactIndexById({
+          uploadedArtifacts: input.uploadedArtifacts,
+          artifactId: input.sampleSubmissionArtifactId,
+        })
+      : null;
+  if (input.submissionKind === "opaque_file") {
+    if (
+      sampleSubmissionArtifactIndex === null ||
+      sampleSubmissionArtifactIndex < 0 ||
+      sampleSubmissionArtifactIndex >= input.uploadedArtifacts.length
+    ) {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_MISSING",
+        message:
+          "Agora needs a sample solver submission file for opaque-file dry-run. Next step: select the sample submission artifact and retry.",
+        nextAction: "select the sample submission artifact and retry.",
+        blockingLayer: "input",
+        field: "sample_submission_artifact",
+        missingFields: ["sample_submission_artifact"],
+        candidateValues: [],
+        reasonCodes: ["sample_submission_artifact_missing"],
+        warnings: [],
+      });
+    }
+    if (sampleSubmissionArtifactIndex === evaluationArtifactIndex) {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_INVALID",
+        message:
+          "The sample submission artifact must be different from the hidden evaluation artifact. Next step: choose a separate sample submission file and retry.",
+        nextAction:
+          "choose a separate sample submission file and retry.",
+        blockingLayer: "input",
+        field: "sample_submission_artifact",
+        missingFields: [],
+        candidateValues: [],
+        reasonCodes: ["sample_submission_artifact_invalid"],
+        warnings: [],
+      });
+    }
+  }
+
+  const evaluationArtifactExtension =
+    input.submissionKind === "opaque_file"
+      ? inferArtifactFileExtension({
+          fileName: evaluationArtifact.file_name,
+          mimeType: evaluationArtifact.mime_type,
+        })
+      : undefined;
+  const sampleSubmissionArtifact =
+    input.submissionKind === "opaque_file"
+      ? input.uploadedArtifacts[sampleSubmissionArtifactIndex ?? -1]
+      : null;
+  const sampleSubmissionArtifactExtension =
+    input.submissionKind === "opaque_file"
+      ? inferArtifactFileExtension({
+          fileName: sampleSubmissionArtifact?.file_name,
+          mimeType: sampleSubmissionArtifact?.mime_type,
+        })
+      : undefined;
+  if (input.submissionKind === "opaque_file" && !evaluationArtifactExtension) {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_EVALUATION_ARTIFACT_TYPE_UNCLEAR",
+      message:
+        "Agora could not determine the hidden evaluation file type for opaque-file scoring. Next step: rename or re-upload the evaluation artifact with a concrete extension, or use a source that declares its MIME type and retry.",
+      nextAction:
+        "rename or re-upload the evaluation artifact with a concrete extension, or use a source that declares its MIME type and retry.",
+      blockingLayer: "input",
+      field: "evaluation_artifact",
+      missingFields: [],
+      candidateValues: [],
+      reasonCodes: ["evaluation_artifact_type_unclear"],
+      warnings: [],
+    });
+  }
   if (
-    !detectedColumns.includes(input.evaluationIdColumn) ||
-    !detectedColumns.includes(input.evaluationValueColumn)
+    input.submissionKind === "opaque_file" &&
+    !sampleSubmissionArtifactExtension
   ) {
     return stepFailure({
       kind: "awaiting_input",
-      code: "AUTHORING_EVALUATION_COLUMNS_INVALID",
+      code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_TYPE_UNCLEAR",
       message:
-        "The selected evaluation file does not contain the chosen ID/value columns. Next step: pick columns that exist in the uploaded file and retry.",
-      nextAction: "pick columns that exist in the uploaded file and retry.",
+        "Agora could not determine the sample submission file type for opaque-file scoring. Next step: rename or re-upload the sample artifact with a concrete extension, or use a source that declares its MIME type and retry.",
+      nextAction:
+        "rename or re-upload the sample artifact with a concrete extension, or use a source that declares its MIME type and retry.",
       blockingLayer: "input",
-      field: "execution",
+      field: "sample_submission_artifact",
       missingFields: [],
       candidateValues: [],
-      reasonCodes: ["evaluation_columns_invalid"],
+      reasonCodes: ["sample_submission_artifact_type_unclear"],
       warnings: [],
     });
   }
@@ -127,14 +255,32 @@ export function resolveAuthoringArtifactsResult(input: {
       index === evaluationArtifactIndex
         ? ("private" as const)
         : ("public" as const),
-  }));
+  }))
+  .filter(
+    (_artifact, index) =>
+      input.submissionKind !== "opaque_file" ||
+      index !== sampleSubmissionArtifactIndex,
+  );
 
-  const submissionContract = createCsvTableSubmissionContract({
-    requiredColumns: [input.submissionIdColumn, input.submissionValueColumn],
-    idColumn: input.submissionIdColumn,
-    valueColumn: input.submissionValueColumn,
-    allowExtraColumns: true,
-  });
+  const submissionContract =
+    input.submissionKind === "csv_table"
+      ? createCsvTableSubmissionContract({
+          requiredColumns: [
+            input.submissionIdColumn ?? "",
+            input.submissionValueColumn ?? "",
+          ].filter(Boolean),
+          idColumn: input.submissionIdColumn ?? undefined,
+          valueColumn: input.submissionValueColumn ?? undefined,
+          allowExtraColumns: true,
+        })
+      : input.submissionKind === "json_file"
+        ? createJsonFileSubmissionContract()
+        : (() => {
+            return createOpaqueFileSubmissionContract({
+              extension: sampleSubmissionArtifactExtension,
+              mime: sampleSubmissionArtifact?.mime_type ?? undefined,
+            });
+          })();
 
   const execution = createChallengeExecution({
     template: input.template,
@@ -142,12 +288,23 @@ export function resolveAuthoringArtifactsResult(input: {
     metric: input.metric,
     comparator: input.comparator,
     evaluationArtifactUri: evaluationArtifact.uri,
-    evaluationContract: createCsvTableEvaluationContract({
-      requiredColumns: [input.evaluationIdColumn, input.evaluationValueColumn],
-      idColumn: input.evaluationIdColumn,
-      valueColumn: input.evaluationValueColumn,
-      allowExtraColumns: true,
-    }),
+    evaluationContract:
+      input.submissionKind === "csv_table"
+        ? createCsvTableEvaluationContract({
+            requiredColumns: [
+              input.evaluationIdColumn ?? "",
+              input.evaluationValueColumn ?? "",
+            ].filter(Boolean),
+            idColumn: input.evaluationIdColumn ?? "",
+            valueColumn: input.evaluationValueColumn ?? "",
+            allowExtraColumns: true,
+          })
+        : input.submissionKind === "json_file"
+          ? createJsonFileEvaluationContract()
+          : createOpaqueFileEvaluationContract({
+              extension: evaluationArtifactExtension,
+              mime: evaluationArtifact.mime_type ?? undefined,
+            }),
     policies: {
       coverage_policy: "reject",
       duplicate_id_policy: "reject",
@@ -165,10 +322,12 @@ export function resolveAuthoringArtifactsResult(input: {
 export function resolveAuthoringArtifacts(input: {
   uploadedArtifacts: AuthoringArtifactOutput[];
   evaluationArtifactId: string;
-  evaluationIdColumn: string;
-  evaluationValueColumn: string;
-  submissionIdColumn: string;
-  submissionValueColumn: string;
+  sampleSubmissionArtifactId?: string | null;
+  submissionKind: "csv_table" | "json_file" | "opaque_file";
+  evaluationIdColumn?: string | null;
+  evaluationValueColumn?: string | null;
+  submissionIdColumn?: string | null;
+  submissionValueColumn?: string | null;
   metric: string;
   comparator: OfficialScorerComparatorOutput;
   template: OfficialScorerTemplateIdOutput;

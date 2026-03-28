@@ -8,7 +8,7 @@ import {
   type SubmissionContractOutput,
   deriveExpectedColumns,
   importSubmissionSealPublicKey,
-  isValidPinnedSpecCid,
+  isValidStoredIpfsUri,
   sealSubmission,
   serializeSealedSubmissionEnvelope,
   validateSubmissionTextAgainstContract,
@@ -535,8 +535,8 @@ export function SubmitSolution({
           : "Uploading submission to IPFS...",
       );
       const cid = await pinResultToIpfs(uploadFile, resultFormat);
-      if (!isValidPinnedSpecCid(cid)) {
-        throw new Error("Pinned CID is invalid.");
+      if (!isValidStoredIpfsUri(cid)) {
+        throw new Error("Stored IPFS URI is invalid.");
       }
 
       setStatus("Reserving submission intent...");

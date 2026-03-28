@@ -18,13 +18,15 @@ import {
   deriveOfficialScorerComparator,
   hasSubmissionSealPublicEnv,
   listAuthoringSupportedMetricIds,
+  listAuthoringSupportedSubmissionKinds,
+  listAuthoringSubmissionKindsForMetric,
   readApiServerRuntimeConfig,
   readAuthoringCompilerRuntimeConfig,
+  resolveAuthoringSubmissionKindCapability,
   resolveDefaultSubmissionPrivacyMode,
   resolvePinnedOfficialScorerImage,
-  resolveTemplateForMetric,
+  resolveTemplateForMetricAndSubmissionKind,
   trustedChallengeSpecSchemaForChain,
-  validateOfficialScorerMetricStructured,
 } from "@agora/common";
 import type { getText } from "@agora/ipfs";
 import type { executeScoringPipeline } from "@agora/scorer";
@@ -42,6 +44,10 @@ import {
   stepOk,
 } from "./authoring-step.js";
 import {
+  buildScoringIntentHints,
+  prioritizeMetricCandidateValues,
+} from "./authoring-scoring-intent.js";
+import {
   buildAuthoringValidationIssue,
   emptyAuthoringValidation,
 } from "./authoring-validation.js";
@@ -57,12 +63,14 @@ export interface AuthoringSessionOutcome {
 interface SessionCompilationProposal {
   template: OfficialScorerTemplateIdOutput;
   metric: string;
+  submissionKind: "csv_table" | "json_file" | "opaque_file";
   comparator: "maximize" | "minimize";
   evaluationArtifactIndex: number;
-  evaluationIdColumn: string;
-  evaluationValueColumn: string;
-  submissionIdColumn: string;
-  submissionValueColumn: string;
+  sampleSubmissionArtifactIndex: number | null;
+  evaluationIdColumn: string | null;
+  evaluationValueColumn: string | null;
+  submissionIdColumn: string | null;
+  submissionValueColumn: string | null;
   reasonCodes: string[];
   warnings: string[];
 }
@@ -77,8 +85,30 @@ const challengeIntentFieldNames = Object.keys(
   challengeIntentFieldSchemas,
 ) as Array<keyof typeof challengeIntentFieldSchemas>;
 
+function deriveCompiledChallengeType(input: {
+  template: OfficialScorerTemplateIdOutput;
+}): TrustedChallengeSpecOutput["type"] {
+  return input.template === "official_table_metric_v1"
+    ? "prediction"
+    : "custom";
+}
+
 function artifactIdentifier(artifact: AuthoringArtifactOutput, index: number) {
   return artifact.id?.trim() || `artifact-${index + 1}`;
+}
+
+function normalizeSubmissionKind(
+  value?: string | null,
+): "csv_table" | "json_file" | "opaque_file" | null {
+  const trimmed = value?.trim();
+  if (
+    trimmed === "csv_table" ||
+    trimmed === "json_file" ||
+    trimmed === "opaque_file"
+  ) {
+    return trimmed;
+  }
+  return null;
 }
 
 function findArtifactIndexById(
@@ -123,10 +153,69 @@ function resolveRetainedEvaluationArtifactId(input: {
     : null;
 }
 
+function resolveRetainedArtifactId(input: {
+  uploadedArtifacts: AuthoringArtifactOutput[];
+  selectedArtifactId?: string | null;
+}) {
+  return resolveRetainedEvaluationArtifactId(input);
+}
+
+function buildUnsupportedMetricSubmissionKindMessage(input: {
+  metric: string;
+  submissionKind: string;
+  supportedSubmissionKinds: string[];
+}) {
+  const supportedKindsSummary =
+    input.supportedSubmissionKinds.length > 0
+      ? ` Supported submission kinds for ${input.metric}: ${input.supportedSubmissionKinds.join(", ")}.`
+      : "";
+  return `The metric ${input.metric} does not support submission kind ${input.submissionKind} in the current official authoring registry.${supportedKindsSummary} Next step: choose a supported metric/submission kind pair and retry.`;
+}
+
+function buildMissingExecutionFieldsMessage(input: {
+  submissionKind: "csv_table" | "json_file" | "opaque_file";
+  guidance:
+    | NonNullable<
+        ReturnType<typeof resolveAuthoringSubmissionKindCapability>
+      >["guidance"]
+    | null;
+}) {
+  const dryRunSentence = input.guidance?.dryRunDescription
+    ? ` ${input.guidance.dryRunDescription}`
+    : "";
+
+  if (input.submissionKind === "csv_table") {
+    return `Agora still needs the hidden evaluation artifact and the table column mappings this scorer requires before it can continue.${dryRunSentence} Next step: provide the missing fields and retry.`;
+  }
+  if (input.submissionKind === "opaque_file") {
+    return `Agora still needs the hidden evaluation artifact and a sample submission artifact before it can continue.${dryRunSentence} Next step: provide the missing fields and retry.`;
+  }
+  return `Agora still needs the hidden evaluation artifact before it can continue.${dryRunSentence} Next step: provide the missing fields and retry.`;
+}
+
+function buildMissingMetricMessage(input: {
+  suggestedMetric: string | null;
+  suggestedSubmissionKind: string | null;
+  followUpTopics: string[];
+}) {
+  const laneSummary =
+    input.suggestedMetric && input.suggestedSubmissionKind
+      ? ` Based on the current prompt and uploaded artifacts, ${input.suggestedMetric} with ${input.suggestedSubmissionKind} looks like the closest supported official scorer lane.`
+      : "";
+  const followUpSummary =
+    input.followUpTopics.length > 0
+      ? ` Follow-up topics: ${input.followUpTopics.join("; ")}.`
+      : "";
+  return `Agora still needs the scoring metric before it can continue.${laneSummary}${followUpSummary} Next step: provide the metric and retry.`;
+}
+
 function buildDeterministicProposal(input: {
+  intent?: ChallengeIntentOutput | PartialChallengeIntentOutput | null;
   uploadedArtifacts: AuthoringArtifactOutput[];
   metricOverride?: string | null;
+  submissionKindOverride?: string | null;
   evaluationArtifactIdOverride?: string | null;
+  sampleSubmissionArtifactIdOverride?: string | null;
   evaluationIdColumnOverride?: string | null;
   evaluationValueColumnOverride?: string | null;
   submissionIdColumnOverride?: string | null;
@@ -134,60 +223,96 @@ function buildDeterministicProposal(input: {
 }): AuthoringStepResult<SessionCompilationProposal> {
   const metric = input.metricOverride?.trim() || null;
   const candidateMetricValues = listAuthoringSupportedMetricIds();
+  const candidateSubmissionKindValues = listAuthoringSupportedSubmissionKinds();
+  const scoringIntentHints = buildScoringIntentHints({
+    intent: input.intent,
+    uploadedArtifacts: input.uploadedArtifacts,
+    metric,
+    submissionKind: input.submissionKindOverride,
+    sampleSubmissionArtifactId: input.sampleSubmissionArtifactIdOverride,
+  });
+  const submissionKind =
+    input.submissionKindOverride?.trim() ||
+    scoringIntentHints.suggestedSubmissionKind ||
+    "csv_table";
+
+  if (
+    submissionKind !== "csv_table" &&
+    submissionKind !== "json_file" &&
+    submissionKind !== "opaque_file"
+  ) {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_INPUT_REQUIRED",
+      message:
+        "Agora does not support that submission format in standard authoring yet. Next step: choose a supported submission kind and retry.",
+      nextAction: "choose a supported submission kind and retry.",
+      blockingLayer: "input",
+      field: "submission_kind",
+      missingFields: [],
+      candidateValues: candidateSubmissionKindValues,
+      reasonCodes: ["unsupported_submission_kind"],
+      warnings: [],
+    });
+  }
 
   if (!metric) {
     return stepFailure({
       kind: "awaiting_input",
       code: "AUTHORING_INPUT_REQUIRED",
-      message:
-        "Agora still needs the scoring metric before it can continue. Next step: provide the metric and retry.",
+      message: buildMissingMetricMessage({
+        suggestedMetric: scoringIntentHints.suggestedMetric,
+        suggestedSubmissionKind: scoringIntentHints.suggestedLane?.submissionKind ?? null,
+        followUpTopics: scoringIntentHints.followUpTopics,
+      }),
       nextAction: "provide the metric and retry.",
       blockingLayer: "input",
       field: "metric",
       missingFields: ["metric"],
-      candidateValues: candidateMetricValues,
+      candidateValues: prioritizeMetricCandidateValues({
+        suggestedMetric: scoringIntentHints.suggestedMetric,
+        candidateValues: candidateMetricValues,
+      }),
       reasonCodes: ["missing_metric_definition"],
       warnings: [],
     });
   }
 
-  const template = resolveTemplateForMetric(metric, {
-    authoringSupported: true,
-    challengeSpecSupported: true,
-  });
-  if (!template) {
-    return stepFailure({
-      kind: "awaiting_input",
-      code: "AUTHORING_INPUT_REQUIRED",
-      message: `Metric ${metric} is not supported by the current official authoring registry. Next step: choose a supported metric and retry.`,
-      nextAction: "choose a supported metric and retry.",
-      blockingLayer: "input",
-      field: "metric",
-      missingFields: ["metric"],
-      candidateValues: candidateMetricValues,
-      reasonCodes: ["unsupported_metric"],
-      warnings: [],
-    });
-  }
-
-  const metricValidation = validateOfficialScorerMetricStructured(
-    template.id,
+  const template = resolveTemplateForMetricAndSubmissionKind(
     metric,
+    submissionKind,
+    {
+      authoringSupported: true,
+      challengeSpecSupported: true,
+    },
   );
-  if (!metricValidation.valid) {
+  if (!template) {
+    const metricScopedSubmissionKinds =
+      listAuthoringSubmissionKindsForMetric(metric);
     return stepFailure({
       kind: "awaiting_input",
       code: "AUTHORING_INPUT_REQUIRED",
-      message: `${metricValidation.error} Next step: choose a supported metric and retry.`,
-      nextAction: "choose a supported metric and retry.",
+      message: buildUnsupportedMetricSubmissionKindMessage({
+        metric,
+        submissionKind,
+        supportedSubmissionKinds: metricScopedSubmissionKinds,
+      }),
+      nextAction: "choose a supported metric/submission kind pair and retry.",
       blockingLayer: "input",
-      field: "metric",
-      missingFields: ["metric"],
-      candidateValues: metricValidation.candidateValues,
-      reasonCodes: ["unsupported_metric"],
+      field: "submission_kind",
+      missingFields: [],
+      candidateValues:
+        metricScopedSubmissionKinds.length > 0
+          ? metricScopedSubmissionKinds
+          : candidateSubmissionKindValues,
+      reasonCodes: ["unsupported_metric_submission_kind_pair"],
       warnings: [],
     });
   }
+  const submissionKindCapability = resolveAuthoringSubmissionKindCapability(
+    metric,
+    submissionKind,
+  );
 
   const comparator = deriveOfficialScorerComparator(template.id, metric);
   if (!comparator) {
@@ -200,8 +325,33 @@ function buildDeterministicProposal(input: {
       blockingLayer: "input",
       field: "metric",
       missingFields: ["metric"],
-      candidateValues: metricValidation.candidateValues,
+      candidateValues: candidateMetricValues,
       reasonCodes: ["metric_comparator_unknown"],
+      warnings: [],
+    });
+  }
+
+  if (
+    submissionKind !== "csv_table" &&
+    [
+      input.evaluationIdColumnOverride,
+      input.evaluationValueColumnOverride,
+      input.submissionIdColumnOverride,
+      input.submissionValueColumnOverride,
+    ].some((value) => typeof value === "string" && value.trim().length > 0)
+  ) {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_INPUT_REQUIRED",
+      message:
+        "File-based challenges do not accept table column mappings. Next step: clear the column fields or switch back to csv_table and retry.",
+      nextAction:
+        "clear the column fields or switch back to csv_table and retry.",
+      blockingLayer: "input",
+      field: "submission_kind",
+      missingFields: [],
+      candidateValues: candidateSubmissionKindValues,
+      reasonCodes: ["family_specific_fields_incompatible"],
       warnings: [],
     });
   }
@@ -245,64 +395,125 @@ function buildDeterministicProposal(input: {
     explicitEvaluationArtifactIndex !== null
       ? explicitEvaluationArtifactIndex
       : defaultEvaluationArtifactIndex(input.uploadedArtifacts);
+  let sampleSubmissionArtifactIndex: number | null = null;
+  if (submissionKind === "opaque_file") {
+    const explicitSampleSubmissionArtifactIndex = findArtifactIndexById(
+      input.uploadedArtifacts,
+      input.sampleSubmissionArtifactIdOverride ?? null,
+    );
+    if (
+      input.sampleSubmissionArtifactIdOverride &&
+      explicitSampleSubmissionArtifactIndex === -1
+    ) {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_MISSING",
+        message:
+          "Agora could not find the selected sample submission artifact. Next step: upload the sample file or use one of the current artifact IDs and retry.",
+        nextAction:
+          "upload the sample file or use one of the current artifact IDs and retry.",
+        blockingLayer: "input",
+        field: "sample_submission_artifact",
+        missingFields: ["sample_submission_artifact"],
+        candidateValues: listArtifactCandidateValues(input.uploadedArtifacts),
+        reasonCodes: ["sample_submission_artifact_missing"],
+        warnings: [],
+      });
+    }
+    sampleSubmissionArtifactIndex =
+      explicitSampleSubmissionArtifactIndex !== null
+        ? explicitSampleSubmissionArtifactIndex
+        : null;
+  }
   const evaluationIdColumn = input.evaluationIdColumnOverride?.trim() || null;
   const evaluationValueColumn =
     input.evaluationValueColumnOverride?.trim() || null;
   const submissionIdColumn =
-    input.submissionIdColumnOverride?.trim() || evaluationIdColumn;
+    submissionKind === "csv_table"
+      ? input.submissionIdColumnOverride?.trim() || evaluationIdColumn
+      : null;
   const submissionValueColumn =
-    input.submissionValueColumnOverride?.trim() || null;
+    submissionKind === "csv_table"
+      ? input.submissionValueColumnOverride?.trim() || null
+      : null;
 
   const missingFields: AuthoringValidationFieldOutput[] = [];
   if (evaluationArtifactIndex === null) {
     missingFields.push("evaluation_artifact");
   }
-  if (!evaluationIdColumn) {
-    missingFields.push("evaluation_id_column");
+  if (submissionKind === "opaque_file" && sampleSubmissionArtifactIndex === null) {
+    missingFields.push("sample_submission_artifact");
   }
-  if (!evaluationValueColumn) {
-    missingFields.push("evaluation_value_column");
-  }
-  if (!submissionIdColumn) {
-    missingFields.push("submission_id_column");
-  }
-  if (!submissionValueColumn) {
-    missingFields.push("submission_value_column");
+
+  if (submissionKind === "csv_table") {
+    if (!evaluationIdColumn) {
+      missingFields.push("evaluation_id_column");
+    }
+    if (!evaluationValueColumn) {
+      missingFields.push("evaluation_value_column");
+    }
+    if (!submissionIdColumn) {
+      missingFields.push("submission_id_column");
+    }
+    if (!submissionValueColumn) {
+      missingFields.push("submission_value_column");
+    }
   }
 
   if (missingFields.length > 0) {
+    const field = missingFields[0] ?? "execution";
     return stepFailure({
       kind: "awaiting_input",
       code: "AUTHORING_INPUT_REQUIRED",
-      message:
-        "Agora needs a few more scoring-contract fields before it can continue. Next step: provide the missing fields and retry.",
+      message: buildMissingExecutionFieldsMessage({
+        submissionKind,
+        guidance: submissionKindCapability?.guidance ?? null,
+      }),
       nextAction: "provide the missing fields and retry.",
       blockingLayer: "input",
-      field: missingFields[0] ?? "execution",
+      field,
       missingFields,
-      candidateValues: [],
+      candidateValues:
+        field === "evaluation_artifact" ||
+        field === "sample_submission_artifact"
+          ? listArtifactCandidateValues(input.uploadedArtifacts)
+          : [],
       reasonCodes: ["structured_fields_incomplete"],
       warnings: [],
     });
   }
 
-  if (
-    evaluationArtifactIndex === null ||
-    !evaluationIdColumn ||
-    !evaluationValueColumn ||
-    !submissionIdColumn ||
-    !submissionValueColumn
-  ) {
+  if (evaluationArtifactIndex === null) {
     throw new Error(
-      "Deterministic authoring resolution returned an incomplete table scoring contract. Next step: retry the submit request.",
+      "Deterministic authoring resolution returned an incomplete execution contract. Next step: retry the submit request.",
     );
+  }
+  if (
+    sampleSubmissionArtifactIndex !== null &&
+    sampleSubmissionArtifactIndex === evaluationArtifactIndex
+  ) {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_INVALID",
+      message:
+        "The sample submission artifact must be different from the hidden evaluation artifact. Next step: choose a separate sample submission file and retry.",
+      nextAction: "choose a separate sample submission file and retry.",
+      blockingLayer: "input",
+      field: "sample_submission_artifact",
+      missingFields: [],
+      candidateValues: listArtifactCandidateValues(input.uploadedArtifacts),
+      reasonCodes: ["sample_submission_artifact_invalid"],
+      warnings: [],
+    });
   }
 
   return stepOk({
     template: template.id as OfficialScorerTemplateIdOutput,
     metric,
+    submissionKind,
     comparator,
     evaluationArtifactIndex,
+    sampleSubmissionArtifactIndex,
     evaluationIdColumn,
     evaluationValueColumn,
     submissionIdColumn,
@@ -431,13 +642,22 @@ function buildAuthoringIrFromFailure(input: {
   intent: ChallengeIntentOutput;
   uploadedArtifacts: AuthoringArtifactOutput[];
   metricOverride?: string | null;
+  submissionKindOverride?: string | null;
   evaluationArtifactIdOverride?: string | null;
+  sampleSubmissionArtifactIdOverride?: string | null;
   evaluationIdColumnOverride?: string | null;
   evaluationValueColumnOverride?: string | null;
   submissionIdColumnOverride?: string | null;
   submissionValueColumnOverride?: string | null;
 }) {
   const validation = buildValidationFromStepFailure(input.failure);
+  const scoringIntentHints = buildScoringIntentHints({
+    intent: input.intent,
+    uploadedArtifacts: input.uploadedArtifacts,
+    metric: input.metricOverride,
+    submissionKind: input.submissionKindOverride,
+    sampleSubmissionArtifactId: input.sampleSubmissionArtifactIdOverride,
+  });
   const selectedEvaluationArtifactId =
     input.failure.kind === "rejected"
       ? null
@@ -448,13 +668,30 @@ function buildAuthoringIrFromFailure(input: {
               ? input.evaluationArtifactIdOverride
               : null,
         });
+  const selectedSampleSubmissionArtifactId =
+    input.failure.kind === "rejected"
+      ? null
+      : resolveRetainedArtifactId({
+          uploadedArtifacts: input.uploadedArtifacts,
+          selectedArtifactId:
+            typeof input.sampleSubmissionArtifactIdOverride === "string"
+              ? input.sampleSubmissionArtifactIdOverride
+              : null,
+        });
   const retainedMetric =
     typeof input.metricOverride === "string" ? input.metricOverride.trim() : "";
+  const retainedSubmissionKind =
+    normalizeSubmissionKind(input.submissionKindOverride) ??
+    scoringIntentHints.suggestedSubmissionKind;
   const retainedTemplate = retainedMetric
-    ? (resolveTemplateForMetric(retainedMetric, {
-        authoringSupported: true,
-        challengeSpecSupported: true,
-      })?.id ?? null)
+    ? (resolveTemplateForMetricAndSubmissionKind(
+        retainedMetric,
+        retainedSubmissionKind ?? "csv_table",
+        {
+          authoringSupported: true,
+          challengeSpecSupported: true,
+        },
+      )?.id ?? null)
     : null;
 
   return buildAuthoringIr({
@@ -466,9 +703,12 @@ function buildAuthoringIrFromFailure(input: {
           rejectionReasons: input.failure.reasonCodes,
         }
       : {
+          submissionKind: retainedSubmissionKind,
           template: retainedTemplate,
           metric: retainedMetric || null,
           evaluationArtifactId: selectedEvaluationArtifactId,
+          sampleSubmissionArtifactId: selectedSampleSubmissionArtifactId,
+          evaluationContractKind: retainedSubmissionKind,
           evaluationIdColumn: input.evaluationIdColumnOverride ?? null,
           evaluationValueColumn: input.evaluationValueColumnOverride ?? null,
           submissionIdColumn: input.submissionIdColumnOverride ?? null,
@@ -505,7 +745,9 @@ async function compileAuthoringSessionCandidate(
     intent: ChallengeIntentOutput;
     uploadedArtifacts: AuthoringArtifactOutput[];
     metricOverride?: string | null;
+    submissionKindOverride?: string | null;
     evaluationArtifactIdOverride?: string | null;
+    sampleSubmissionArtifactIdOverride?: string | null;
     evaluationIdColumnOverride?: string | null;
     evaluationValueColumnOverride?: string | null;
     submissionIdColumnOverride?: string | null;
@@ -534,9 +776,12 @@ async function compileAuthoringSessionCandidate(
   }
 
   const assessed = buildDeterministicProposal({
+    intent: input.intent,
     uploadedArtifacts: input.uploadedArtifacts,
     metricOverride: input.metricOverride,
+    submissionKindOverride: input.submissionKindOverride,
     evaluationArtifactIdOverride: input.evaluationArtifactIdOverride,
+    sampleSubmissionArtifactIdOverride: input.sampleSubmissionArtifactIdOverride,
     evaluationIdColumnOverride: input.evaluationIdColumnOverride,
     evaluationValueColumnOverride: input.evaluationValueColumnOverride,
     submissionIdColumnOverride: input.submissionIdColumnOverride,
@@ -603,14 +848,21 @@ async function compileAuthoringSessionCandidate(
   const evaluationArtifact = input.uploadedArtifacts[evaluationArtifactIndex];
   const evaluationArtifactId =
     evaluationArtifact?.id?.trim() || `artifact-${evaluationArtifactIndex + 1}`;
+  const sampleSubmissionArtifactId =
+    proposal.sampleSubmissionArtifactIndex !== null
+      ? input.uploadedArtifacts[proposal.sampleSubmissionArtifactIndex]?.id?.trim() ||
+        `artifact-${proposal.sampleSubmissionArtifactIndex + 1}`
+      : null;
 
   const resolved = resolveAuthoringArtifactsResult({
     uploadedArtifacts: input.uploadedArtifacts,
     evaluationArtifactId,
+    sampleSubmissionArtifactId,
     evaluationIdColumn: proposal.evaluationIdColumn,
     evaluationValueColumn: proposal.evaluationValueColumn,
     submissionIdColumn: proposal.submissionIdColumn,
     submissionValueColumn: proposal.submissionValueColumn,
+    submissionKind: proposal.submissionKind,
     metric: proposal.metric,
     comparator: proposal.comparator,
     template: proposal.template,
@@ -622,7 +874,8 @@ async function compileAuthoringSessionCandidate(
       failure: {
         ...resolved.failure,
         candidateValues:
-          resolved.failure.field === "evaluation_artifact"
+          resolved.failure.field === "evaluation_artifact" ||
+          resolved.failure.field === "sample_submission_artifact"
             ? listArtifactCandidateValues(input.uploadedArtifacts)
             : resolved.failure.candidateValues,
         warnings: proposal.warnings,
@@ -675,6 +928,9 @@ async function compileAuthoringSessionCandidate(
   const submissionPrivacyMode = resolveDefaultSubmissionPrivacyMode({
     sealingConfigured: hasSubmissionSealPublicEnv(),
   });
+  const challengeType = deriveCompiledChallengeType({
+    template: proposal.template,
+  });
 
   const challengeSpecCandidate = {
     schema_version: 5 as const,
@@ -682,7 +938,7 @@ async function compileAuthoringSessionCandidate(
     title: input.intent.title,
     description: input.intent.description,
     domain: input.intent.domain as TrustedChallengeSpecOutput["domain"],
-    type: "prediction" as const,
+    type: challengeType,
     execution: resolved.value.execution,
     artifacts: resolved.value.resolvedArtifacts,
     submission_contract: resolved.value.submissionContract,
@@ -741,6 +997,10 @@ async function compileAuthoringSessionCandidate(
   const dryRun = await executeAuthoringDryRunResult(
     {
       challengeSpec: canonicalSpec,
+      sampleSubmissionArtifactUri:
+        proposal.sampleSubmissionArtifactIndex !== null
+          ? input.uploadedArtifacts[proposal.sampleSubmissionArtifactIndex]?.uri
+          : undefined,
       timeoutMs: compilerRuntime.dryRunTimeoutMs,
     },
     {
@@ -765,9 +1025,10 @@ async function compileAuthoringSessionCandidate(
     proposal: {
       ...proposal,
       evaluationArtifactIndex,
+      sampleSubmissionArtifactIndex: proposal.sampleSubmissionArtifactIndex,
     },
     compilation: {
-      challenge_type: "prediction",
+      challenge_type: challengeType,
       execution: canonicalSpec.execution,
       resolved_artifacts: canonicalSpec.artifacts,
       submission_contract: canonicalSpec.submission_contract,
@@ -785,7 +1046,9 @@ export async function compileAuthoringSession(
     intent: ChallengeIntentOutput;
     uploadedArtifacts: AuthoringArtifactOutput[];
     metricOverride?: string | null;
+    submissionKindOverride?: string | null;
     evaluationArtifactIdOverride?: string | null;
+    sampleSubmissionArtifactIdOverride?: string | null;
     evaluationIdColumnOverride?: string | null;
     evaluationValueColumnOverride?: string | null;
     submissionIdColumnOverride?: string | null;
@@ -809,7 +1072,9 @@ export async function compileAuthoringSessionOutcome(
     intent: ChallengeIntentOutput;
     uploadedArtifacts: AuthoringArtifactOutput[];
     metricOverride?: string | null;
+    submissionKindOverride?: string | null;
     evaluationArtifactIdOverride?: string | null;
+    sampleSubmissionArtifactIdOverride?: string | null;
     evaluationIdColumnOverride?: string | null;
     evaluationValueColumnOverride?: string | null;
     submissionIdColumnOverride?: string | null;
@@ -829,7 +1094,9 @@ export async function compileAuthoringSessionOutcome(
       intent: input.intent,
       uploadedArtifacts: input.uploadedArtifacts,
       metricOverride: input.metricOverride,
+      submissionKindOverride: input.submissionKindOverride,
       evaluationArtifactIdOverride: input.evaluationArtifactIdOverride,
+      sampleSubmissionArtifactIdOverride: input.sampleSubmissionArtifactIdOverride,
       evaluationIdColumnOverride: input.evaluationIdColumnOverride,
       evaluationValueColumnOverride: input.evaluationValueColumnOverride,
       submissionIdColumnOverride: input.submissionIdColumnOverride,
@@ -850,22 +1117,33 @@ export async function compileAuthoringSessionOutcome(
   const evaluationArtifactId =
     evaluationArtifact?.id?.trim() ||
     `artifact-${result.value.proposal.evaluationArtifactIndex + 1}`;
+  const sampleSubmissionArtifactId =
+    result.value.proposal.sampleSubmissionArtifactIndex !== null
+      ? input.uploadedArtifacts[
+          result.value.proposal.sampleSubmissionArtifactIndex
+        ]?.id?.trim() ||
+        `artifact-${result.value.proposal.sampleSubmissionArtifactIndex + 1}`
+      : null;
 
   const authoringIr = buildAuthoringIr({
     intent: input.intent,
     uploadedArtifacts: input.uploadedArtifacts,
     origin: { provider: "direct" },
+    submissionKind: result.value.proposal.submissionKind,
     template: result.value.proposal.template,
     metric: result.value.proposal.metric,
     comparator: result.value.proposal.comparator,
     evaluationArtifactId,
+    sampleSubmissionArtifactId,
     visibleArtifactIds: input.uploadedArtifacts
       .map((artifact, index) =>
-        index === result.value.proposal.evaluationArtifactIndex
+        index === result.value.proposal.evaluationArtifactIndex ||
+        index === result.value.proposal.sampleSubmissionArtifactIndex
           ? null
           : artifact.id?.trim() || `artifact-${index + 1}`,
       )
       .filter((value): value is string => value !== null),
+    evaluationContractKind: result.value.proposal.submissionKind,
     evaluationIdColumn: result.value.proposal.evaluationIdColumn,
     evaluationValueColumn: result.value.proposal.evaluationValueColumn,
     submissionIdColumn: result.value.proposal.submissionIdColumn,

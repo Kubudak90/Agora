@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  EVALUATOR_ARCHETYPE_IDS,
+  getEvaluatorArchetype,
+  type EvaluatorArchetypeDefinition,
+  type EvaluatorArchetypeId,
+} from "./evaluator-archetypes.js";
+import type { EvaluationContractOutput } from "./schemas/scorer-runtime.js";
+import type { SubmissionContractOutput } from "./schemas/submission-contract.js";
 
 export interface RunnerLimits {
   memory: string;
@@ -23,16 +31,80 @@ export type OfficialScorerSubmissionKind =
   | "json_file"
   | "opaque_file";
 
+export interface OfficialScorerAuthoringGuidance {
+  summary: string;
+  evaluationArtifactDescription: string;
+  submissionDescription: string;
+  dryRunDescription: string;
+  sampleSubmissionRequired: boolean;
+  useCases: string[];
+  followUpTopics: string[];
+}
+
+export interface OfficialScorerContractKindPair {
+  evaluationKind: OfficialScorerSubmissionKind;
+  submissionKind: OfficialScorerSubmissionKind;
+}
+
 export interface OfficialScorerMetricDefinition {
   id: string;
   label: string;
   comparator: OfficialScorerComparatorOutput;
 }
 
+export interface OfficialScorerDiscoveryHints {
+  intentKeywords: string[];
+  artifactExtensions?: string[];
+  mimePrefixes?: string[];
+  detectedColumnKeywords?: string[];
+}
+
+export type AuthoringCapabilityExecutionField =
+  | "metric"
+  | "submission_kind"
+  | "evaluation_artifact_id"
+  | "sample_submission_artifact_id"
+  | "evaluation_id_column"
+  | "evaluation_value_column"
+  | "submission_id_column"
+  | "submission_value_column";
+
+export interface AuthoringSubmissionKindCapability {
+  templateId: string;
+  templateLabel: string;
+  submissionKind: OfficialScorerSubmissionKind;
+  requiredExecutionFields: AuthoringCapabilityExecutionField[];
+  guidance: OfficialScorerAuthoringGuidance;
+  evaluatorArchetype: EvaluatorArchetypeDefinition | null;
+}
+
+export interface AuthoringMetricCapability {
+  metric: string;
+  label: string;
+  objective: OfficialScorerComparatorOutput;
+  submissionOptions: AuthoringSubmissionKindCapability[];
+}
+
+export interface AuthoringScorerLaneCapability
+  extends AuthoringSubmissionKindCapability {
+  metric: string;
+  metricLabel: string;
+  objective: OfficialScorerComparatorOutput;
+  discoveryHints: OfficialScorerDiscoveryHints | null;
+}
+
 export interface CatalogValidation {
   valid: boolean;
   error?: string;
   candidateValues: string[];
+}
+
+export interface OfficialScorerSubmissionMode {
+  submissionKind: OfficialScorerSubmissionKind;
+  mount: ScoringMountConfig;
+  guidance: OfficialScorerAuthoringGuidance;
+  evaluatorArchetypeId?: EvaluatorArchetypeId;
+  discoveryHints?: OfficialScorerDiscoveryHints;
 }
 
 export interface OfficialScorerCatalogEntry {
@@ -42,18 +114,117 @@ export interface OfficialScorerCatalogEntry {
   scorerImage: string;
   supportedMetrics: readonly OfficialScorerMetricDefinition[];
   supportedPolicies: {
-    coverage_policy: readonly ["ignore", "reject"];
-    duplicate_id_policy: readonly ["ignore", "reject"];
-    invalid_value_policy: readonly ["ignore", "reject"];
+    coverage_policy: readonly ("ignore" | "reject")[];
+    duplicate_id_policy: readonly ("ignore" | "reject")[];
+    invalid_value_policy: readonly ("ignore" | "reject")[];
   };
   challengeSpecSupported: boolean;
   authoringSupported: boolean;
-  defaultMount?: ScoringMountConfig;
-  mountsBySubmissionKind?: Partial<
-    Record<OfficialScorerSubmissionKind, ScoringMountConfig>
-  >;
-  supportedSubmissionKinds?: readonly OfficialScorerSubmissionKind[];
+  submissionModes: readonly OfficialScorerSubmissionMode[];
+  supportedContractKindPairs?: readonly OfficialScorerContractKindPair[];
   defaultLimits: RunnerLimits;
+}
+
+const runnerLimitsSchema = z
+  .object({
+    memory: z.string().trim().min(1),
+    cpus: z.string().trim().min(1),
+    pids: z.number().int().positive(),
+    timeoutMs: z.number().int().positive(),
+  })
+  .strict();
+
+const scoringMountConfigSchema = z
+  .object({
+    evaluationBundleName: z.string().trim().min(1).optional(),
+    submissionFileName: z.string().trim().min(1),
+  })
+  .strict();
+
+const officialScorerSubmissionKindSchema = z.enum([
+  "csv_table",
+  "json_file",
+  "opaque_file",
+]);
+
+const officialScorerContractKindPairSchema = z
+  .object({
+    evaluationKind: officialScorerSubmissionKindSchema,
+    submissionKind: officialScorerSubmissionKindSchema,
+  })
+  .strict();
+
+const officialScorerMetricDefinitionSchema = z
+  .object({
+    id: z.string().trim().min(1),
+    label: z.string().trim().min(1),
+    comparator: officialScorerComparatorSchema,
+  })
+  .strict();
+
+const officialScorerAuthoringGuidanceSchema = z
+  .object({
+    summary: z.string().trim().min(1),
+    evaluationArtifactDescription: z.string().trim().min(1),
+    submissionDescription: z.string().trim().min(1),
+    dryRunDescription: z.string().trim().min(1),
+    sampleSubmissionRequired: z.boolean(),
+    useCases: z.array(z.string().trim().min(1)).min(1),
+    followUpTopics: z.array(z.string().trim().min(1)).min(1),
+  })
+  .strict();
+
+const officialScorerDiscoveryHintsSchema = z
+  .object({
+    intentKeywords: z.array(z.string().trim().min(1)).min(1),
+    artifactExtensions: z.array(z.string().trim().min(1)).min(1).optional(),
+    mimePrefixes: z.array(z.string().trim().min(1)).min(1).optional(),
+    detectedColumnKeywords: z
+      .array(z.string().trim().min(1))
+      .min(1)
+      .optional(),
+  })
+  .strict();
+
+const officialScorerSubmissionModeSchema = z
+  .object({
+    submissionKind: officialScorerSubmissionKindSchema,
+    mount: scoringMountConfigSchema,
+    guidance: officialScorerAuthoringGuidanceSchema,
+    evaluatorArchetypeId: z.enum(EVALUATOR_ARCHETYPE_IDS).optional(),
+    discoveryHints: officialScorerDiscoveryHintsSchema.optional(),
+  })
+  .strict();
+
+const officialScorerCatalogEntrySchema = z
+  .object({
+    id: z.string().trim().min(1),
+    label: z.string().trim().min(1),
+    scorerImageTag: z.string().trim().min(1),
+    scorerImage: z.string().trim().min(1),
+    supportedMetrics: z.array(officialScorerMetricDefinitionSchema).min(1),
+    supportedPolicies: z
+      .object({
+        coverage_policy: z.array(z.enum(["ignore", "reject"])).min(1),
+        duplicate_id_policy: z.array(z.enum(["ignore", "reject"])).min(1),
+        invalid_value_policy: z.array(z.enum(["ignore", "reject"])).min(1),
+      })
+      .strict(),
+    challengeSpecSupported: z.boolean(),
+    authoringSupported: z.boolean(),
+    submissionModes: z.array(officialScorerSubmissionModeSchema).min(1),
+    supportedContractKindPairs: z
+      .array(officialScorerContractKindPairSchema)
+      .min(1)
+      .optional(),
+    defaultLimits: runnerLimitsSchema,
+  })
+  .strict();
+
+function defineOfficialScorerCatalogEntry(
+  entry: OfficialScorerCatalogEntry,
+): OfficialScorerCatalogEntry {
+  return officialScorerCatalogEntrySchema.parse(entry);
 }
 
 const TABLE_METRIC_V1_MOUNT: ScoringMountConfig = {
@@ -67,8 +238,136 @@ const JSON_EXACT_MATCH_V1_MOUNT: ScoringMountConfig = {
 };
 
 const OPAQUE_EXACT_MATCH_V1_MOUNT: ScoringMountConfig = {
-  evaluationBundleName: "ground_truth.bin",
-  submissionFileName: "submission.bin",
+  evaluationBundleName: "ground_truth",
+  submissionFileName: "submission",
+};
+
+const TABLE_CSV_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
+  summary:
+    "Score a solver CSV table against a hidden evaluation table with a deterministic metric.",
+  evaluationArtifactDescription:
+    "Upload the hidden evaluation CSV table that contains the reference rows and values Agora will score against.",
+  submissionDescription:
+    "Solvers submit a CSV table with explicit id and value columns that match the compiled contract.",
+  dryRunDescription:
+    "Agora dry-runs the scorer with a synthetic CSV submission derived from the hidden evaluation table.",
+  sampleSubmissionRequired: false,
+  useCases: [
+    "Tabular regression or classification challenges scored against hidden held-out labels.",
+    "Scientific benchmark tables where solvers submit one numeric prediction per known item id.",
+  ],
+  followUpTopics: [
+    "Which column uniquely identifies each hidden evaluation row?",
+    "Which numeric column in the hidden table is the scoring target?",
+    "What value column should solvers submit in their CSV file?",
+  ],
+};
+
+const EXACT_MATCH_CSV_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
+  summary:
+    "Compare a solver CSV table against a hidden reference CSV table using exact-match scoring.",
+  evaluationArtifactDescription:
+    "Upload the hidden reference CSV table that the exact-match scorer will compare solver rows against.",
+  submissionDescription:
+    "Solvers submit a CSV table whose id and value columns match the compiled exact-match contract.",
+  dryRunDescription:
+    "Agora dry-runs the scorer with a synthetic CSV submission copied from the hidden reference table.",
+  sampleSubmissionRequired: false,
+  useCases: [
+    "Reference-table reproduction challenges where every submitted row must match a hidden benchmark exactly.",
+    "Deterministic leaderboard tasks where solvers must recover exact labels or outputs for known ids.",
+  ],
+  followUpTopics: [
+    "Which hidden CSV column identifies each comparison row?",
+    "Which hidden CSV column contains the exact reference value?",
+    "What columns must solvers include in their submission table?",
+  ],
+};
+
+const EXACT_MATCH_JSON_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
+  summary:
+    "Compare a solver JSON file against a hidden reference JSON artifact using exact-match scoring.",
+  evaluationArtifactDescription:
+    "Upload the hidden reference JSON artifact that submissions will be compared against.",
+  submissionDescription:
+    "Solvers submit one JSON file that matches the compiled contract exactly.",
+  dryRunDescription:
+    "Agora dry-runs the scorer with a synthetic JSON submission copied from the hidden reference artifact.",
+  sampleSubmissionRequired: false,
+  useCases: [
+    "JSON benchmark challenges where solvers must reproduce an exact structured output artifact.",
+    "Deterministic reference-record tasks with one canonical JSON answer bundle.",
+  ],
+  followUpTopics: [
+    "What hidden JSON artifact should Agora keep private as the exact reference?",
+    "Should solvers submit one JSON file rather than a table or opaque bundle?",
+    "Do you need exact structural matching instead of a numeric table metric?",
+  ],
+};
+
+const EXACT_MATCH_OPAQUE_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance =
+  {
+    summary:
+      "Compare a solver file against a hidden evaluation artifact using the official exact-match scorer.",
+    evaluationArtifactDescription:
+      "Upload the hidden evaluation artifact the scorer will use as the private comparison target.",
+    submissionDescription:
+      "Solvers submit one opaque file whose extension and MIME type must match the compiled contract.",
+    dryRunDescription:
+      "Agora dry-runs the scorer with the hidden evaluation artifact plus a poster-supplied sample submission file before publish.",
+    sampleSubmissionRequired: true,
+    useCases: [
+      "Opaque artifact comparison challenges where solvers submit one file such as .txt, .py, .zip, or domain-specific data.",
+      "Private benchmark artifacts that need exact deterministic comparison without exposing the hidden evaluation file.",
+    ],
+    followUpTopics: [
+      "Which hidden file should Agora keep private as the evaluation artifact?",
+      "Which sample submission file proves the scorer, mount, and file format work before publish?",
+      "What extension and MIME type should solver submissions use?",
+    ],
+  };
+
+const STRUCTURED_RECORD_JSON_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance =
+  {
+    summary:
+      "Validate a structured JSON submission against a deterministic JSON scoring contract.",
+    evaluationArtifactDescription:
+      "Upload the hidden JSON rubric or validation contract that the scorer uses to evaluate required fields and allowed values.",
+    submissionDescription:
+      "Solvers submit one structured JSON artifact that the scorer validates deterministically against the hidden rubric.",
+    dryRunDescription:
+      "Agora dry-runs the scorer with a JSON artifact derived from the hidden validation rubric to prove the scorer and contract execute deterministically.",
+    sampleSubmissionRequired: false,
+    useCases: [
+      "Structured JSON validation tasks with a deterministic rubric over required fields, arrays, and allowed values.",
+      "Report or record review challenges where solvers submit one JSON object and the hidden rubric assigns a normalized validation score.",
+    ],
+    followUpTopics: [
+      "What hidden JSON rubric or validation contract defines a valid submission?",
+      "Which required JSON fields and allowed values determine the validation score?",
+      "Should solvers submit one structured JSON artifact?",
+    ],
+  };
+
+const RANKING_CSV_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
+  summary:
+    "Score a solver CSV ranking against a hidden benchmark ranking with a deterministic ranking metric.",
+  evaluationArtifactDescription:
+    "Upload the hidden benchmark CSV table that contains each item id and its hidden relevance or reference ranking signal.",
+  submissionDescription:
+    "Solvers submit a CSV table with one row per known item id and a numeric ranking score column.",
+  dryRunDescription:
+    "Agora dry-runs the scorer with a synthetic CSV submission derived from the hidden benchmark ranking table.",
+  sampleSubmissionRequired: false,
+  useCases: [
+    "Ranking benchmarks where solvers prioritize molecules, genes, papers, or search results against hidden relevance labels.",
+    "Leaderboard tasks scored by NDCG against a hidden reference ranking table.",
+  ],
+  followUpTopics: [
+    "Which column uniquely identifies each ranked item?",
+    "Which hidden numeric column contains the relevance or reference ranking signal?",
+    "What numeric score column will solvers submit for their ranking output?",
+  ],
 };
 
 const DEFAULT_RUNNER_LIMITS: RunnerLimits = {
@@ -92,6 +391,10 @@ const OFFICIAL_EXACT_MATCH_METRICS = [
   { id: "exact_match", label: "Exact Match", comparator: "maximize" },
 ] as const satisfies readonly OfficialScorerMetricDefinition[];
 
+const OFFICIAL_RANKING_METRICS = [
+  { id: "ndcg", label: "NDCG", comparator: "maximize" },
+] as const satisfies readonly OfficialScorerMetricDefinition[];
+
 const OFFICIAL_STRUCTURED_RECORD_METRICS = [
   {
     id: "validation_score",
@@ -100,14 +403,36 @@ const OFFICIAL_STRUCTURED_RECORD_METRICS = [
   },
 ] as const satisfies readonly OfficialScorerMetricDefinition[];
 
+const REQUIRED_EXECUTION_FIELDS_BY_SUBMISSION_KIND = {
+  csv_table: [
+    "metric",
+    "submission_kind",
+    "evaluation_artifact_id",
+    "evaluation_id_column",
+    "evaluation_value_column",
+    "submission_id_column",
+    "submission_value_column",
+  ],
+  json_file: ["metric", "submission_kind", "evaluation_artifact_id"],
+  opaque_file: [
+    "metric",
+    "submission_kind",
+    "evaluation_artifact_id",
+    "sample_submission_artifact_id",
+  ],
+} as const satisfies Record<
+  OfficialScorerSubmissionKind,
+  readonly AuthoringCapabilityExecutionField[]
+>;
+
 export const OFFICIAL_SCORER_CATALOG = {
-  official_table_metric_v1: {
+  official_table_metric_v1: defineOfficialScorerCatalogEntry({
     id: "official_table_metric_v1",
     label: "Official Table Metric V1",
     scorerImageTag:
-      "ghcr.io/andymolecule/gems-tabular-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f",
+      "ghcr.io/andymolecule/gems-tabular-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
-      "ghcr.io/andymolecule/gems-tabular-scorer@sha256:b5f15b2d056c024c08f2f8a17e521e6ae8837ff49deda2572476b7a649bd17b5",
+      "ghcr.io/andymolecule/gems-tabular-scorer@sha256:77bc19d75cb8185832f6506076215c63a33ea75c309906446333e66bf43a8bd3",
     supportedMetrics: OFFICIAL_TABLE_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],
@@ -116,17 +441,75 @@ export const OFFICIAL_SCORER_CATALOG = {
     },
     challengeSpecSupported: true,
     authoringSupported: true,
-    defaultMount: TABLE_METRIC_V1_MOUNT,
-    supportedSubmissionKinds: ["csv_table"],
+    submissionModes: [
+      {
+        submissionKind: "csv_table",
+        mount: TABLE_METRIC_V1_MOUNT,
+        guidance: TABLE_CSV_AUTHORING_GUIDANCE,
+        evaluatorArchetypeId: "structured_table_score",
+        discoveryHints: {
+          intentKeywords: [
+            "predict",
+            "prediction",
+            "regression",
+            "classification",
+            "forecast",
+            "tabular",
+          ],
+          artifactExtensions: [".csv"],
+          mimePrefixes: ["text/csv"],
+          detectedColumnKeywords: ["label", "target", "truth", "value"],
+        },
+      },
+    ],
     defaultLimits: DEFAULT_RUNNER_LIMITS,
-  },
-  official_exact_match_v1: {
+  }),
+  official_ranking_metric_v1: defineOfficialScorerCatalogEntry({
+    id: "official_ranking_metric_v1",
+    label: "Official Ranking Metric V1",
+    scorerImageTag:
+      "ghcr.io/andymolecule/gems-ranking-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
+    scorerImage:
+      "ghcr.io/andymolecule/gems-ranking-scorer@sha256:6240d469c10c5325449e4aec584499f93397115ae1369682c5b7001a1d091582",
+    supportedMetrics: OFFICIAL_RANKING_METRICS,
+    supportedPolicies: {
+      coverage_policy: ["ignore", "reject"],
+      duplicate_id_policy: ["ignore", "reject"],
+      invalid_value_policy: ["ignore", "reject"],
+    },
+    challengeSpecSupported: true,
+    authoringSupported: true,
+    submissionModes: [
+      {
+        submissionKind: "csv_table",
+        mount: TABLE_METRIC_V1_MOUNT,
+        guidance: RANKING_CSV_AUTHORING_GUIDANCE,
+        evaluatorArchetypeId: "structured_table_score",
+        discoveryHints: {
+          intentKeywords: [
+            "rank",
+            "ranking",
+            "relevance",
+            "leaderboard",
+            "prioritize",
+            "ndcg",
+            "top-k",
+          ],
+          artifactExtensions: [".csv"],
+          mimePrefixes: ["text/csv"],
+          detectedColumnKeywords: ["rank", "relevance", "score"],
+        },
+      },
+    ],
+    defaultLimits: DEFAULT_RUNNER_LIMITS,
+  }),
+  official_exact_match_v1: defineOfficialScorerCatalogEntry({
     id: "official_exact_match_v1",
     label: "Official Exact Match V1",
     scorerImageTag:
-      "ghcr.io/andymolecule/gems-match-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f",
+      "ghcr.io/andymolecule/gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
-      "ghcr.io/andymolecule/gems-match-scorer@sha256:315f4e058b8bcd86e16b77f49bb418bfa06392fe163000dd53841e9b516f9a64",
+      "ghcr.io/andymolecule/gems-match-scorer@sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9",
     supportedMetrics: OFFICIAL_EXACT_MATCH_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],
@@ -135,35 +518,113 @@ export const OFFICIAL_SCORER_CATALOG = {
     },
     challengeSpecSupported: true,
     authoringSupported: true,
-    mountsBySubmissionKind: {
-      csv_table: TABLE_METRIC_V1_MOUNT,
-      json_file: JSON_EXACT_MATCH_V1_MOUNT,
-      opaque_file: OPAQUE_EXACT_MATCH_V1_MOUNT,
-    },
-    supportedSubmissionKinds: ["csv_table", "json_file", "opaque_file"],
+    submissionModes: [
+      {
+        submissionKind: "csv_table",
+        mount: TABLE_METRIC_V1_MOUNT,
+        guidance: EXACT_MATCH_CSV_AUTHORING_GUIDANCE,
+        evaluatorArchetypeId: "exact_artifact_match",
+        discoveryHints: {
+          intentKeywords: [
+            "exact",
+            "match",
+            "reference",
+            "reproduce",
+            "identical",
+            "same",
+          ],
+          artifactExtensions: [".csv"],
+          mimePrefixes: ["text/csv"],
+          detectedColumnKeywords: ["label", "answer", "reference"],
+        },
+      },
+      {
+        submissionKind: "json_file",
+        mount: JSON_EXACT_MATCH_V1_MOUNT,
+        guidance: EXACT_MATCH_JSON_AUTHORING_GUIDANCE,
+        evaluatorArchetypeId: "exact_artifact_match",
+        discoveryHints: {
+          intentKeywords: [
+            "exact",
+            "json",
+            "reference",
+            "schema",
+            "match",
+            "structured",
+          ],
+          artifactExtensions: [".json"],
+          mimePrefixes: ["application/json"],
+        },
+      },
+      {
+        submissionKind: "opaque_file",
+        mount: OPAQUE_EXACT_MATCH_V1_MOUNT,
+        guidance: EXACT_MATCH_OPAQUE_AUTHORING_GUIDANCE,
+        evaluatorArchetypeId: "opaque_file_judge",
+        discoveryHints: {
+          intentKeywords: [
+            "exact",
+            "file",
+            "artifact",
+            "bundle",
+            "script",
+            "notebook",
+            "archive",
+          ],
+          mimePrefixes: [
+            "text/",
+            "application/",
+            "chemical/",
+            "model/",
+          ],
+        },
+      },
+    ],
     defaultLimits: DEFAULT_RUNNER_LIMITS,
-  },
-  official_structured_record_v1: {
+  }),
+  official_structured_record_v1: defineOfficialScorerCatalogEntry({
     id: "official_structured_record_v1",
     label: "Official Structured Record V1",
     scorerImageTag:
-      "ghcr.io/andymolecule/gems-match-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f",
+      "ghcr.io/andymolecule/gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
-      "ghcr.io/andymolecule/gems-match-scorer@sha256:315f4e058b8bcd86e16b77f49bb418bfa06392fe163000dd53841e9b516f9a64",
+      "ghcr.io/andymolecule/gems-match-scorer@sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9",
     supportedMetrics: OFFICIAL_STRUCTURED_RECORD_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],
       duplicate_id_policy: ["ignore", "reject"],
       invalid_value_policy: ["ignore", "reject"],
     },
-    challengeSpecSupported: false,
-    authoringSupported: false,
-    mountsBySubmissionKind: {
-      json_file: JSON_EXACT_MATCH_V1_MOUNT,
-    },
-    supportedSubmissionKinds: ["json_file"],
+    challengeSpecSupported: true,
+    authoringSupported: true,
+    submissionModes: [
+      {
+        submissionKind: "json_file",
+        mount: JSON_EXACT_MATCH_V1_MOUNT,
+        guidance: STRUCTURED_RECORD_JSON_AUTHORING_GUIDANCE,
+        evaluatorArchetypeId: "structured_record_score",
+        discoveryHints: {
+          intentKeywords: [
+            "validate",
+            "validation",
+            "schema",
+            "structured",
+            "json",
+            "record",
+            "rubric",
+            "report",
+            "required field",
+            "required fields",
+            "allowed value",
+            "incident",
+          ],
+          artifactExtensions: [".json"],
+          mimePrefixes: ["application/json"],
+        },
+      },
+    ],
     defaultLimits: DEFAULT_RUNNER_LIMITS,
-  },
+  }),
 } as const satisfies Record<string, OfficialScorerCatalogEntry>;
 
 type RegistryTemplateId = keyof typeof OFFICIAL_SCORER_CATALOG;
@@ -229,9 +690,153 @@ export function listSupportedMetricIds(): string[] {
 }
 
 export function listAuthoringSupportedMetricIds(): string[] {
+  return listAuthoringMetricCapabilities().map((capability) => capability.metric);
+}
+
+export function listAuthoringSupportedSubmissionKinds(): OfficialScorerSubmissionKind[] {
+  return Array.from(
+    new Set(
+      listAuthoringScorerLaneCapabilities().map((lane) => lane.submissionKind),
+    ),
+  );
+}
+
+function resolveEvaluatorArchetypeCapability(
+  archetypeId?: EvaluatorArchetypeId,
+): EvaluatorArchetypeDefinition | null {
+  return archetypeId ? getEvaluatorArchetype(archetypeId) ?? null : null;
+}
+
+export function listAuthoringScorerLaneCapabilities(): AuthoringScorerLaneCapability[] {
   return listOfficialScorers()
-    .filter((scorer) => scorer.authoringSupported)
-    .flatMap((scorer) => scorer.supportedMetrics.map((metric) => metric.id));
+    .filter(
+      (scorer) => scorer.authoringSupported && scorer.challengeSpecSupported,
+    )
+    .flatMap((scorer) =>
+      scorer.supportedMetrics.flatMap((metric) =>
+        scorer.submissionModes.map((mode) => ({
+          templateId: scorer.id,
+          templateLabel: scorer.label,
+          metric: metric.id,
+          metricLabel: metric.label,
+          objective: metric.comparator,
+          submissionKind: mode.submissionKind,
+          requiredExecutionFields: [
+            ...REQUIRED_EXECUTION_FIELDS_BY_SUBMISSION_KIND[mode.submissionKind],
+          ],
+          guidance: mode.guidance,
+          evaluatorArchetype: resolveEvaluatorArchetypeCapability(
+            mode.evaluatorArchetypeId,
+          ),
+          discoveryHints: mode.discoveryHints ?? null,
+        })),
+      ),
+    );
+}
+
+export function resolveAuthoringScorerLaneCapability(
+  metricId: string,
+  submissionKind: OfficialScorerSubmissionKind,
+): AuthoringScorerLaneCapability | null {
+  return (
+    listAuthoringScorerLaneCapabilities().find(
+      (lane) =>
+        lane.metric === metricId && lane.submissionKind === submissionKind,
+    ) ?? null
+  );
+}
+
+export function listAuthoringMetricCapabilities(): AuthoringMetricCapability[] {
+  const groupedByMetric = new Map<string, AuthoringMetricCapability>();
+  for (const lane of listAuthoringScorerLaneCapabilities()) {
+    const existing = groupedByMetric.get(lane.metric);
+    const submissionOption = {
+      templateId: lane.templateId,
+      templateLabel: lane.templateLabel,
+      submissionKind: lane.submissionKind,
+      requiredExecutionFields: lane.requiredExecutionFields,
+      guidance: lane.guidance,
+      evaluatorArchetype: lane.evaluatorArchetype,
+    };
+
+    if (existing) {
+      existing.submissionOptions.push(submissionOption);
+      continue;
+    }
+
+    groupedByMetric.set(lane.metric, {
+      metric: lane.metric,
+      label: lane.metricLabel,
+      objective: lane.objective,
+      submissionOptions: [submissionOption],
+    });
+  }
+
+  return Array.from(groupedByMetric.values());
+}
+
+export function resolveAuthoringMetricCapability(
+  metricId: string,
+): AuthoringMetricCapability | null {
+  return (
+    listAuthoringMetricCapabilities().find(
+      (capability) => capability.metric === metricId,
+    ) ?? null
+  );
+}
+
+export function listAuthoringSubmissionKindsForMetric(
+  metricId: string,
+): OfficialScorerSubmissionKind[] {
+  return (
+    resolveAuthoringMetricCapability(metricId)?.submissionOptions.map(
+      (option) => option.submissionKind,
+    ) ?? []
+  );
+}
+
+export function resolveAuthoringSubmissionKindCapability(
+  metricId: string,
+  submissionKind: OfficialScorerSubmissionKind,
+): AuthoringSubmissionKindCapability | null {
+  return resolveAuthoringScorerLaneCapability(metricId, submissionKind);
+}
+
+export function resolveOfficialScorerSubmissionMode(
+  templateId: string,
+  submissionKind: OfficialScorerSubmissionKind,
+): OfficialScorerSubmissionMode | null {
+  return (
+    lookupOfficialScorer(templateId)?.submissionModes.find(
+      (mode) => mode.submissionKind === submissionKind,
+    ) ?? null
+  );
+}
+
+export function listOfficialScorerSubmissionModes(
+  templateId: string,
+): OfficialScorerSubmissionMode[] {
+  return [...(lookupOfficialScorer(templateId)?.submissionModes ?? [])];
+}
+
+export function resolveOfficialScorerAuthoringGuidance(
+  templateId: string,
+  submissionKind: OfficialScorerSubmissionKind,
+): OfficialScorerAuthoringGuidance | null {
+  return (
+    resolveOfficialScorerSubmissionMode(templateId, submissionKind)?.guidance ??
+    null
+  );
+}
+
+export function resolveOfficialScorerAuthoringGuidanceForMetric(
+  metricId: string,
+  submissionKind: OfficialScorerSubmissionKind,
+): OfficialScorerAuthoringGuidance | null {
+  return (
+    resolveAuthoringSubmissionKindCapability(metricId, submissionKind)?.guidance ??
+    null
+  );
 }
 
 export function lookupOfficialScorer(
@@ -265,15 +870,33 @@ export function resolveOfficialScorerLimits(
 export function listOfficialScorerSubmissionKinds(
   templateId: string,
 ): OfficialScorerSubmissionKind[] {
-  return [
-    ...(lookupOfficialScorer(templateId)?.supportedSubmissionKinds ?? []),
-  ];
+  return listOfficialScorerSubmissionModes(templateId).map(
+    (mode) => mode.submissionKind,
+  );
+}
+
+export function listOfficialScorerContractKindPairs(
+  templateId: string,
+): OfficialScorerContractKindPair[] {
+  const scorer = lookupOfficialScorer(templateId);
+  if (!scorer) {
+    return [];
+  }
+  if (scorer.supportedContractKindPairs?.length) {
+    return [...scorer.supportedContractKindPairs];
+  }
+  return scorer.submissionModes.map((mode) => ({
+    evaluationKind: mode.submissionKind,
+    submissionKind: mode.submissionKind,
+  }));
 }
 
 export function resolveOfficialScorerMount(
   templateId: string,
   options: {
     submissionKind?: OfficialScorerSubmissionKind | null;
+    submissionContract?: SubmissionContractOutput | null;
+    evaluationContract?: EvaluationContractOutput | null;
   } = {},
 ): ScoringMountConfig | null {
   const scorer = lookupOfficialScorer(templateId);
@@ -281,15 +904,68 @@ export function resolveOfficialScorerMount(
     return null;
   }
 
-  if (scorer.defaultMount) {
-    return scorer.defaultMount;
-  }
-
-  if (!options.submissionKind || !scorer.mountsBySubmissionKind) {
+  const submissionMode = options.submissionKind
+    ? resolveOfficialScorerSubmissionMode(templateId, options.submissionKind)
+    : scorer.submissionModes.length === 1
+      ? (scorer.submissionModes[0] ?? null)
+      : null;
+  const mount = submissionMode?.mount ?? null;
+  if (!mount) {
     return null;
   }
 
-  return scorer.mountsBySubmissionKind[options.submissionKind] ?? null;
+  return resolveDerivedScoringMount({
+    mount,
+    submissionContract: options.submissionContract,
+    evaluationContract: options.evaluationContract,
+  });
+}
+
+function normalizeContractExtension(extension?: string | null) {
+  const trimmed = extension?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = trimmed.startsWith(".") ? trimmed : `.${trimmed}`;
+  return normalized.toLowerCase();
+}
+
+function deriveOpaqueMountFileName(
+  baseName: string | undefined,
+  extension?: string | null,
+) {
+  if (!baseName) {
+    return undefined;
+  }
+  const normalizedExtension = normalizeContractExtension(extension);
+  return normalizedExtension ? `${baseName}${normalizedExtension}` : baseName;
+}
+
+function resolveDerivedScoringMount(input: {
+  mount: ScoringMountConfig;
+  submissionContract?: SubmissionContractOutput | null;
+  evaluationContract?: EvaluationContractOutput | null;
+}): ScoringMountConfig {
+  return {
+    ...(input.mount.evaluationBundleName
+      ? {
+          evaluationBundleName:
+            input.evaluationContract?.kind === "opaque_file"
+              ? deriveOpaqueMountFileName(
+                  input.mount.evaluationBundleName,
+                  input.evaluationContract.file.extension,
+                )
+              : input.mount.evaluationBundleName,
+        }
+      : {}),
+    submissionFileName:
+      input.submissionContract?.kind === "opaque_file"
+        ? deriveOpaqueMountFileName(
+            input.mount.submissionFileName,
+            input.submissionContract.file.extension,
+          ) ?? input.mount.submissionFileName
+        : input.mount.submissionFileName,
+  };
 }
 
 export function getOfficialScorerMetric(
@@ -346,6 +1022,42 @@ export function validateOfficialScorerMetricStructured(
   };
 }
 
+export function validateOfficialScorerContractKindsStructured(
+  templateId: string,
+  evaluationKind: OfficialScorerSubmissionKind,
+  submissionKind: OfficialScorerSubmissionKind,
+): CatalogValidation {
+  const scorer = lookupOfficialScorer(templateId);
+  if (!scorer) {
+    return {
+      valid: false,
+      error: `Unknown official scorer template: ${templateId}`,
+      candidateValues: listOfficialScorerTemplateIds(),
+    };
+  }
+
+  const candidateValues = listOfficialScorerContractKindPairs(templateId).map(
+    (pair) => `${pair.evaluationKind} -> ${pair.submissionKind}`,
+  );
+  const valid = listOfficialScorerContractKindPairs(templateId).some(
+    (pair) =>
+      pair.evaluationKind === evaluationKind &&
+      pair.submissionKind === submissionKind,
+  );
+  if (valid) {
+    return {
+      valid: true,
+      candidateValues,
+    };
+  }
+
+  return {
+    valid: false,
+    error: `Execution contract kinds ${evaluationKind} -> ${submissionKind} are not supported by official scorer template ${templateId}.`,
+    candidateValues,
+  };
+}
+
 export function validateOfficialScorerMetric(
   templateId: string,
   metricId: string,
@@ -385,6 +1097,43 @@ export function resolveTemplateForMetric(
   if (matches.length > 1) {
     throw new Error(
       `Official scorer registry is ambiguous for metric ${metricId}. Next step: make metric ids globally unique across templates.`,
+    );
+  }
+
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+export function resolveTemplateForMetricAndSubmissionKind(
+  metricId: string,
+  submissionKind: OfficialScorerSubmissionKind,
+  options: {
+    authoringSupported?: boolean;
+    challengeSpecSupported?: boolean;
+  } = {},
+): OfficialScorerCatalogEntry | null {
+  const matches = listOfficialScorers().filter((entry) => {
+    if (options.authoringSupported === true && !entry.authoringSupported) {
+      return false;
+    }
+    if (
+      options.challengeSpecSupported === true &&
+      !entry.challengeSpecSupported
+    ) {
+      return false;
+    }
+    if (
+      !entry.submissionModes.some(
+        (mode) => mode.submissionKind === submissionKind,
+      )
+    ) {
+      return false;
+    }
+    return entry.supportedMetrics.some((metric) => metric.id === metricId);
+  });
+
+  if (matches.length > 1) {
+    throw new Error(
+      `Official scorer registry is ambiguous for metric ${metricId} and submission kind ${submissionKind}. Next step: make the metric/submission-kind tuple unique across templates.`,
     );
   }
 

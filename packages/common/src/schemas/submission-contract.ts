@@ -4,6 +4,8 @@ import { parseCsvHeaders, validateCsvHeaders } from "../validation/csv.js";
 
 const csvExtensionSchema = z.literal(".csv");
 const csvMimeSchema = z.literal("text/csv");
+const jsonExtensionSchema = z.literal(".json");
+const jsonMimeSchema = z.literal("application/json");
 
 const baseFileContractSchema = z.object({
   max_bytes: z
@@ -71,8 +73,31 @@ export const opaqueFileSubmissionContractSchema = z.object({
   }),
 });
 
+export const jsonFileSubmissionContractSchema = z
+  .object({
+    version: z.literal("v1"),
+    kind: z.literal("json_file"),
+    file: baseFileContractSchema.extend({
+      extension: jsonExtensionSchema.default(".json"),
+      mime: jsonMimeSchema.default("application/json"),
+    }),
+  })
+  .superRefine((value, ctx) => {
+    if (value.file.max_bytes > SUBMISSION_LIMITS.maxUploadBytes) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.too_big,
+        maximum: SUBMISSION_LIMITS.maxUploadBytes,
+        inclusive: true,
+        type: "number",
+        path: ["file", "max_bytes"],
+        message: `JSON submission max_bytes cannot exceed ${SUBMISSION_LIMITS.maxUploadBytes}.`,
+      });
+    }
+  });
+
 export const submissionContractSchema = z.union([
   csvTableSubmissionContractSchema,
+  jsonFileSubmissionContractSchema,
   opaqueFileSubmissionContractSchema,
 ]);
 
@@ -82,6 +107,9 @@ export type CsvTableSubmissionContract = z.output<
 export type CsvTableColumnsOutput = z.output<typeof csvTableColumnsSchema>;
 export type OpaqueFileSubmissionContract = z.output<
   typeof opaqueFileSubmissionContractSchema
+>;
+export type JsonFileSubmissionContract = z.output<
+  typeof jsonFileSubmissionContractSchema
 >;
 export type SubmissionContractOutput = z.output<
   typeof submissionContractSchema
@@ -130,6 +158,22 @@ export function createOpaqueFileSubmissionContract(
   });
 }
 
+export function createJsonFileSubmissionContract(
+  input: {
+    maxBytes?: number;
+  } = {},
+): JsonFileSubmissionContract {
+  return jsonFileSubmissionContractSchema.parse({
+    version: "v1",
+    kind: "json_file",
+    file: {
+      extension: ".json",
+      mime: "application/json",
+      max_bytes: input.maxBytes ?? SUBMISSION_LIMITS.maxUploadBytes,
+    },
+  });
+}
+
 export function deriveExpectedColumns(
   submissionContract?: SubmissionContractOutput | null,
 ): string[] {
@@ -153,6 +197,9 @@ export function describeSubmissionArtifact(
   }
   if (submissionContract.kind === "csv_table") {
     return "CSV file";
+  }
+  if (submissionContract.kind === "json_file") {
+    return "JSON file";
   }
   if (submissionContract.file.extension) {
     return `${submissionContract.file.extension} file`;

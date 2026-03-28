@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
-  type CsvTableEvaluationContractOutput,
+  type EvaluationContractOutput,
   SCORER_RUNTIME_CONFIG_FILE_NAME,
   type ScorerRuntimePoliciesOutput,
   type ScoringMountConfig,
@@ -47,7 +47,7 @@ export interface ExecuteScoringPipelineInput {
   submission: ScoringInputSource;
   mount: ScoringMountConfig;
   submissionContract?: SubmissionContractOutput;
-  evaluationContract?: CsvTableEvaluationContractOutput;
+  evaluationContract?: EvaluationContractOutput;
   metric?: string;
   policies?: Partial<ScorerRuntimePoliciesOutput>;
   env?: Record<string, string>;
@@ -73,14 +73,14 @@ export interface ScoringPipelineResult {
 export interface ScoringSpecRuntimeConfig {
   env?: Record<string, string>;
   submissionContract?: SubmissionContractOutput;
-  evaluationContract?: CsvTableEvaluationContractOutput;
+  evaluationContract?: EvaluationContractOutput;
   policies?: Partial<ScorerRuntimePoliciesOutput>;
 }
 
 export interface ResolveScoringRuntimeConfigInput {
   env?: Record<string, string> | null;
   submissionContract?: SubmissionContractOutput | null;
-  evaluationContract?: CsvTableEvaluationContractOutput | null;
+  evaluationContract?: EvaluationContractOutput | null;
   policies?: Partial<ScorerRuntimePoliciesOutput> | null;
   specCid?: string | null;
 }

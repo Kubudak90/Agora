@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,16 +24,21 @@ import { reconcileChallengeProjection } from "@agora/chain/indexer/settlement";
 import type { ChallengeListRow } from "@agora/chain/indexer/shared";
 import {
   SCORE_JOB_STATUS,
+  SCORER_RUNTIME_CONFIG_FILE_NAME,
   type TrustedChallengeSpecOutput,
+  buildScorerRuntimeConfig,
   createChallengeExecution,
   createCsvTableEvaluationContract,
   createCsvTableSubmissionContract,
+  createOpaqueFileEvaluationContract,
+  createOpaqueFileSubmissionContract,
   hasSubmissionSealWorkerConfig,
   importSubmissionSealPublicKey,
   loadConfig,
   readLifecycleE2ERuntimeConfig,
   resetConfigCache,
   resolveOfficialScorerImage,
+  resolvePinnedChallengeExecutionFromSpec,
   resolveRuntimePrivateKey,
   sanitizeChallengeSpecForPublish,
   sealSubmission,
@@ -45,9 +50,11 @@ import {
   getSubmissionById,
   requeueJobWithoutAttemptPenalty,
 } from "@agora/db";
-import { pinFile, pinJSON } from "@agora/ipfs";
+import { getText, pinFile, pinJSON } from "@agora/ipfs";
 import { createApp } from "./app.js";
+import { createApiRuntimeReadinessProbe } from "./lib/runtime-readiness.js";
 import { sweepChallengeLifecycle } from "./worker/chain.js";
+import { startWorkerInternalServer } from "./worker/internal-server.js";
 import { processJob } from "./worker/jobs.js";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as const;
@@ -63,6 +70,7 @@ type LifecycleScenarioPrepared = {
   publicSpecCid: string;
   trustedSpec: TrustedChallengeSpecOutput;
   submissionSourcePath: string;
+  assertProofBundle?: (input: { proofCid: string }) => Promise<void>;
   assertPublicApis?: (input: {
     app: ReturnType<typeof createApp>;
     challengeId: string;
@@ -75,6 +83,20 @@ type LifecycleScenarioPrepareInput = {
   disputeWindowHours: number;
 };
 
+type LifecycleDirectAgentContext = {
+  agentId: string;
+  authorization: string;
+  authoringTelemetryHeaders: {
+    "x-agora-trace-id": string;
+    "x-agora-client-name": string;
+    "x-agora-client-version": string;
+  };
+};
+
+type ProofBundleDocument = {
+  inputHash?: string;
+};
+
 function repoPath(...segments: string[]) {
   return path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -83,6 +105,75 @@ function repoPath(...segments: string[]) {
     "..",
     ...segments,
   );
+}
+
+function sha256Hex(content: Uint8Array | string) {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function hashJoined(values: string[]) {
+  return createHash("sha256").update(values.join("|")).digest("hex");
+}
+
+function inferLifecycleSubmissionMimeType(filePath: string) {
+  switch (path.extname(filePath).toLowerCase()) {
+    case ".csv":
+      return "text/csv";
+    case ".json":
+      return "application/json";
+    case ".txt":
+      return "text/plain";
+    case ".py":
+      return "text/x-python";
+    case ".pdf":
+      return "application/pdf";
+    case ".zip":
+      return "application/zip";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+async function assertOpaqueScenarioProofBundle(input: {
+  proofCid: string;
+  trustedSpec: TrustedChallengeSpecOutput;
+  evaluationSourcePath: string;
+  submissionSourcePath: string;
+}) {
+  const proof = JSON.parse(await getText(input.proofCid)) as ProofBundleDocument;
+  const publicSpec = sanitizeChallengeSpecForPublish(input.trustedSpec);
+  const resolved = resolvePinnedChallengeExecutionFromSpec(publicSpec);
+  if (!resolved.mount.evaluationBundleName) {
+    throw new Error(
+      "Opaque proof assertion requires an evaluation bundle mount name. Next step: inspect official scorer mount resolution for the opaque template.",
+    );
+  }
+  const runtimeConfig = buildScorerRuntimeConfig({
+    template: input.trustedSpec.execution.template,
+    metric: input.trustedSpec.execution.metric,
+    mount: resolved.mount,
+    submissionContract: input.trustedSpec.submission_contract,
+    evaluationContract: input.trustedSpec.execution.evaluation_contract,
+    policies: input.trustedSpec.execution.policies,
+  });
+
+  const inputHashes = [
+    `${resolved.mount.evaluationBundleName}:${sha256Hex(
+      await fs.readFile(input.evaluationSourcePath),
+    )}`,
+    `${resolved.mount.submissionFileName}:${sha256Hex(
+      await fs.readFile(input.submissionSourcePath),
+    )}`,
+    `${SCORER_RUNTIME_CONFIG_FILE_NAME}:${sha256Hex(
+      JSON.stringify(runtimeConfig, null, 2),
+    )}`,
+  ];
+  const expectedInputHash = hashJoined(inputHashes.sort());
+  if (proof.inputHash !== expectedInputHash) {
+    throw new Error(
+      `Opaque proof bundle inputHash mismatch. Expected ${expectedInputHash}, got ${String(proof.inputHash)}. Next step: inspect opaque mount staging and runtime config generation.`,
+    );
+  }
 }
 
 function isLocalRpcUrl(value: string | undefined) {
@@ -96,7 +187,7 @@ function requiredConfigPresent() {
     return Boolean(
       config.AGORA_SUPABASE_URL &&
         config.AGORA_SUPABASE_SERVICE_KEY &&
-        config.AGORA_PINATA_JWT &&
+        (config.AGORA_PINATA_JWT || config.AGORA_IPFS_LOCAL_DIR) &&
         (config.AGORA_PRIVATE_KEY ?? config.AGORA_ORACLE_KEY),
     );
   } catch {
@@ -121,6 +212,32 @@ function ensureLocalLifecycleSealConfig() {
   process.env.AGORA_SUBMISSION_OPEN_PRIVATE_KEY_PEM = privateKey;
   resetConfigCache();
   return loadConfig();
+}
+
+let lifecycleWorkerInternalServerStarted = false;
+
+function ensureLocalLifecycleWorkerValidationBridge() {
+  const workerHost =
+    process.env.AGORA_WORKER_INTERNAL_HOST?.trim() || "127.0.0.1";
+  const workerPort =
+    process.env.AGORA_WORKER_INTERNAL_PORT?.trim() || "3400";
+
+  process.env.AGORA_WORKER_INTERNAL_HOST = workerHost;
+  process.env.AGORA_WORKER_INTERNAL_PORT = workerPort;
+  process.env.AGORA_WORKER_INTERNAL_TOKEN =
+    process.env.AGORA_WORKER_INTERNAL_TOKEN?.trim() ||
+    "lifecycle-e2e-worker-token";
+  process.env.AGORA_WORKER_INTERNAL_URL =
+    process.env.AGORA_WORKER_INTERNAL_URL?.trim() ||
+    `http://${workerHost}:${workerPort}`;
+  resetConfigCache();
+
+  if (lifecycleWorkerInternalServerStarted) {
+    return;
+  }
+
+  startWorkerInternalServer();
+  lifecycleWorkerInternalServerStarted = true;
 }
 
 export function canRunLifecycleE2E() {
@@ -346,6 +463,74 @@ function buildTrustedPredictionSpec(input: {
   };
 }
 
+function buildTrustedOpaqueExactMatchSpec(input: {
+  promptCid: string;
+  hiddenReferenceCid: string;
+  deadlineIso: string;
+  disputeWindowHours: number;
+}) {
+  const scorerImage = resolveOfficialScorerImage("official_exact_match_v1");
+  if (!scorerImage) {
+    throw new Error("missing official exact-match scorer image");
+  }
+
+  return {
+    schema_version: 5 as const,
+    id: `e2e-opaque-${Date.now()}`,
+    title: `E2E Opaque Exact Match ${Date.now()}`,
+    description:
+      "End-to-end opaque exact-match flow using a Python submission artifact.",
+    domain: "other" as const,
+    type: "custom" as const,
+    artifacts: [
+      {
+        artifact_id: "artifact-prompt",
+        role: "supporting_context",
+        visibility: "public" as const,
+        uri: input.promptCid,
+        file_name: "solver_prompt.md",
+        mime_type: "text/markdown",
+      },
+      {
+        artifact_id: "artifact-hidden-script",
+        role: "hidden_labels",
+        visibility: "private" as const,
+        uri: input.hiddenReferenceCid,
+        file_name: "reference_solution.py",
+        mime_type: "text/x-python",
+      },
+    ],
+    submission_privacy_mode: "sealed" as const,
+    execution: createChallengeExecution({
+      template: "official_exact_match_v1" as const,
+      scorerImage,
+      metric: "exact_match",
+      comparator: "maximize" as const,
+      evaluationArtifactUri: input.hiddenReferenceCid,
+      evaluationContract: createOpaqueFileEvaluationContract({
+        extension: ".py",
+        mime: "text/x-python",
+      }),
+      policies: {
+        coverage_policy: "ignore",
+        duplicate_id_policy: "ignore",
+        invalid_value_policy: "ignore",
+      },
+    }),
+    submission_contract: createOpaqueFileSubmissionContract({
+      extension: ".py",
+      mime: "text/x-python",
+    }),
+    reward: {
+      total: String(E2E_REWARD_USDC),
+      distribution: "top_3" as const,
+    },
+    deadline: input.deadlineIso,
+    dispute_window_hours: input.disputeWindowHours,
+    lab_tba: ZERO_ADDRESS,
+  };
+}
+
 async function pinChallengeSpecPair(input: {
   label: string;
   trustedSpec: TrustedChallengeSpecOutput;
@@ -543,7 +728,7 @@ async function runAuthoringLifecycleSmoke(input: {
   db: ReturnType<typeof createSupabaseClient>;
   publicClient: ReturnType<typeof getPublicClient>;
   accountAddress: `0x${string}`;
-}) {
+}): Promise<LifecycleDirectAgentContext> {
   const { app, db, publicClient, accountAddress } = input;
   const normalizedAccountAddress =
     accountAddress.toLowerCase() as `0x${string}`;
@@ -577,6 +762,11 @@ async function runAuthoringLifecycleSmoke(input: {
   );
   const agentId = registerBody.data.agent_id;
   const authorization = `Bearer ${registerBody.data.api_key}`;
+  const authoringTelemetryHeaders = {
+    "x-agora-trace-id": `lifecycle-authoring-${now}`,
+    "x-agora-client-name": "lifecycle-smoke",
+    "x-agora-client-version": "1.0.0",
+  } as const;
   console.log("1. Agent registered:", agentId);
 
   const createBody = await expectJsonResponse<{
@@ -591,6 +781,7 @@ async function runAuthoringLifecycleSmoke(input: {
         headers: {
           authorization,
           "content-type": "application/json",
+          ...authoringTelemetryHeaders,
         },
         body: JSON.stringify({
           intent: {
@@ -643,7 +834,10 @@ async function runAuthoringLifecycleSmoke(input: {
     await app.request(
       new Request("http://localhost/api/authoring/uploads", {
         method: "POST",
-        headers: { authorization },
+        headers: {
+          authorization,
+          ...authoringTelemetryHeaders,
+        },
         body: uploadForm,
       }),
     ),
@@ -672,6 +866,7 @@ async function runAuthoringLifecycleSmoke(input: {
         headers: {
           authorization,
           "content-type": "application/json",
+          ...authoringTelemetryHeaders,
         },
         body: JSON.stringify({
           execution: {
@@ -740,6 +935,7 @@ async function runAuthoringLifecycleSmoke(input: {
           headers: {
             authorization,
             "content-type": "application/json",
+            ...authoringTelemetryHeaders,
           },
           body: JSON.stringify({
             confirm_publish: true,
@@ -852,6 +1048,7 @@ async function runAuthoringLifecycleSmoke(input: {
           headers: {
             authorization,
             "content-type": "application/json",
+            ...authoringTelemetryHeaders,
           },
           body: JSON.stringify({
             tx_hash: createTxHash,
@@ -896,6 +1093,7 @@ async function runAuthoringLifecycleSmoke(input: {
           headers: {
             authorization,
             "content-type": "application/json",
+            ...authoringTelemetryHeaders,
           },
           body: JSON.stringify({
             tx_hash: createTxHash,
@@ -929,6 +1127,12 @@ async function runAuthoringLifecycleSmoke(input: {
   console.log(
     "8. Confirm-publish registered the challenge and preserved ownership",
   );
+
+  return {
+    agentId,
+    authorization,
+    authoringTelemetryHeaders,
+  };
 }
 
 async function projectFactoryReceipt(input: {
@@ -1196,16 +1400,69 @@ async function preparePredictionScenario(input: LifecycleScenarioPrepareInput) {
   } satisfies LifecycleScenarioPrepared;
 }
 
+async function prepareOpaqueExactMatchScenario(
+  input: LifecycleScenarioPrepareInput,
+) {
+  const opaqueDir = repoPath(
+    "challenges",
+    "test-data",
+    "opaque-script-match",
+  );
+  const promptPath = path.join(opaqueDir, "solver_prompt.md");
+  const hiddenReferencePath = path.join(opaqueDir, "reference_solution.py");
+  const submissionSourcePath = path.join(opaqueDir, "matching_solution.py");
+
+  const promptCid = await pinFile(promptPath, "e2e-opaque-solver-prompt.md");
+  const hiddenReferenceCid = await pinFile(
+    hiddenReferencePath,
+    "e2e-opaque-reference-solution.py",
+  );
+
+  const trustedSpec = buildTrustedOpaqueExactMatchSpec({
+    promptCid,
+    hiddenReferenceCid,
+    deadlineIso: input.deadlineIso,
+    disputeWindowHours: input.disputeWindowHours,
+  });
+  const { publicSpecCid } = await pinChallengeSpecPair({
+    label: "opaque-exact-match",
+    trustedSpec,
+  });
+
+  return {
+    label: "opaque-exact-match",
+    publicSpecCid,
+    trustedSpec,
+    submissionSourcePath,
+    assertProofBundle: async ({ proofCid }) => {
+      await assertOpaqueScenarioProofBundle({
+        proofCid,
+        trustedSpec,
+        evaluationSourcePath: hiddenReferencePath,
+        submissionSourcePath,
+      });
+    },
+  } satisfies LifecycleScenarioPrepared;
+}
+
 async function runLifecycleScenario(input: {
   db: ReturnType<typeof createSupabaseClient>;
   publicClient: ReturnType<typeof getPublicClient>;
   app: ReturnType<typeof createApp>;
   accountAddress: `0x${string}`;
+  directAgent: LifecycleDirectAgentContext;
   prepared: LifecycleScenarioPrepared;
 }) {
-  const { db, publicClient, app, accountAddress, prepared } = input;
+  const { db, publicClient, app, accountAddress, directAgent, prepared } =
+    input;
   const config = loadConfig();
   const lifecycleE2EConfig = readLifecycleE2ERuntimeConfig();
+  const submissionTelemetryHeaders = {
+    authorization: directAgent.authorization,
+    "x-agora-trace-id": `lifecycle-submission-${prepared.label}-${Date.now()}`,
+    "x-agora-client-name": "lifecycle-smoke",
+    "x-agora-client-version": "1.0.0",
+  } as const;
 
   console.log(`\n=== E2E TEST: ${prepared.label} ===\n`);
   console.log("1. Base fixtures pinned");
@@ -1274,7 +1531,7 @@ async function runLifecycleScenario(input: {
       challengeId: challenge.id,
       solverAddress: accountAddress.toLowerCase(),
       fileName: path.basename(prepared.submissionSourcePath),
-      mimeType: "text/csv",
+      mimeType: inferLifecycleSubmissionMimeType(prepared.submissionSourcePath),
       bytes: new Uint8Array(sourceBytes),
       keyId,
       publicKey,
@@ -1286,7 +1543,10 @@ async function runLifecycleScenario(input: {
   const intentResponse = await app.request(
     new Request("http://localhost/api/submissions/intent", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...submissionTelemetryHeaders,
+      },
       body: JSON.stringify({
         challengeId: challenge.id,
         solverAddress: accountAddress.toLowerCase(),
@@ -1328,7 +1588,10 @@ async function runLifecycleScenario(input: {
   const submissionResponse = await app.request(
     new Request("http://localhost/api/submissions", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...submissionTelemetryHeaders,
+      },
       body: JSON.stringify({
         challengeId: challenge.id,
         intentId,
@@ -1358,8 +1621,8 @@ async function runLifecycleScenario(input: {
     throw new Error("Submission route returned an unexpected lifecycle phase.");
   }
   if (submissionBody.data?.warning) {
-    console.log(
-      `[warning] submission registration cleanup: ${submissionBody.data.warning.code ?? submissionBody.data.warning.message ?? "unknown_warning"}`,
+    throw new Error(
+      `Submission registration returned an unexpected warning: ${submissionBody.data.warning.code ?? submissionBody.data.warning.message ?? "unknown_warning"}.`,
     );
   }
 
@@ -1404,6 +1667,12 @@ async function runLifecycleScenario(input: {
     "7. Worker scoring completed:",
     scoredSubmission.proof_bundle_cid,
   );
+  if (prepared.assertProofBundle) {
+    await prepared.assertProofBundle({
+      proofCid: scoredSubmission.proof_bundle_cid,
+    });
+    console.log("[check] Proof bundle matched the expected staged input names");
+  }
 
   const verifyResponse = await app.request(
     new Request(`http://localhost/api/submissions/${submissionId}/public`),
@@ -1527,15 +1796,23 @@ async function runLifecycleScenario(input: {
 }
 
 export async function runLifecycleE2E() {
-  const config = ensureLocalLifecycleSealConfig();
+  ensureLocalLifecycleSealConfig();
+  ensureLocalLifecycleWorkerValidationBridge();
+  const config = loadConfig();
+  const lifecycleE2EConfig = readLifecycleE2ERuntimeConfig();
   if (!config.AGORA_SUPABASE_SERVICE_KEY) {
     throw new Error(
       "Lifecycle E2E requires AGORA_SUPABASE_SERVICE_KEY. Provide it and retry.",
     );
   }
-  if (!config.AGORA_PINATA_JWT) {
+  if (!config.AGORA_PINATA_JWT && !config.AGORA_IPFS_LOCAL_DIR) {
     throw new Error(
-      "Lifecycle E2E requires AGORA_PINATA_JWT. Provide it and retry.",
+      "Lifecycle E2E requires AGORA_PINATA_JWT or AGORA_IPFS_LOCAL_DIR. Next step: provide a Pinata JWT or enable the local IPFS store and retry.",
+    );
+  }
+  if (lifecycleE2EConfig.disputeWindowHours < 1) {
+    throw new Error(
+      "Lifecycle E2E requires AGORA_E2E_DISPUTE_WINDOW_HOURS >= 1 to exercise the dispute path. Next step: set a positive dispute window and retry.",
     );
   }
 
@@ -1555,8 +1832,13 @@ export async function runLifecycleE2E() {
   );
 
   const db = createSupabaseClient(true);
-  const app = createApp();
-  await runAuthoringLifecycleSmoke({
+  const getRuntimeReadiness = createApiRuntimeReadinessProbe();
+  const app = createApp({ getRuntimeReadiness });
+  await waitFor("local API runtime readiness", async () => {
+    const readiness = await getRuntimeReadiness();
+    return readiness.ok ? true : null;
+  });
+  const directAgent = await runAuthoringLifecycleSmoke({
     app,
     db,
     publicClient,
@@ -1565,6 +1847,7 @@ export async function runLifecycleE2E() {
   const prepareScenarios = [
     prepareReproducibilityScenario,
     preparePredictionScenario,
+    prepareOpaqueExactMatchScenario,
   ] as const;
 
   for (const prepareScenario of prepareScenarios) {
@@ -1573,13 +1856,14 @@ export async function runLifecycleE2E() {
       deadlineIso: new Date(
         Number(latestBlock.timestamp + BigInt(E2E_DEADLINE_SECONDS)) * 1000,
       ).toISOString(),
-      disputeWindowHours: readLifecycleE2ERuntimeConfig().disputeWindowHours,
+      disputeWindowHours: lifecycleE2EConfig.disputeWindowHours,
     });
     await runLifecycleScenario({
       db,
       publicClient,
       app,
       accountAddress: account.address,
+      directAgent,
       prepared,
     });
   }

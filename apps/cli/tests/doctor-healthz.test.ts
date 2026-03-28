@@ -57,22 +57,30 @@ test("doctor validates official scorer tags against pinned digests", async () =>
   const detail = await checkOfficialScorerRegistry(async (_input, init) => {
     const auth = init?.headers;
     assert.ok(auth);
+    const request = String(_input);
+    const digest = request.includes("gems-tabular-scorer")
+      ? "sha256:77bc19d75cb8185832f6506076215c63a33ea75c309906446333e66bf43a8bd3"
+      : request.includes("gems-ranking-scorer")
+        ? "sha256:6240d469c10c5325449e4aec584499f93397115ae1369682c5b7001a1d091582"
+        : "sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9";
     return new Response("", {
       status: 200,
       headers: {
-        "docker-content-digest": String(_input).includes("gems-tabular-scorer")
-          ? "sha256:b5f15b2d056c024c08f2f8a17e521e6ae8837ff49deda2572476b7a649bd17b5"
-          : "sha256:315f4e058b8bcd86e16b77f49bb418bfa06392fe163000dd53841e9b516f9a64",
+        "docker-content-digest": digest,
       },
     });
   });
 
   assert.match(
     detail,
-    /gems-tabular-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f -> ghcr\.io\/andymolecule\/gems-tabular-scorer@sha256:b5f15b2d056c024c08f2f8a17e521e6ae8837ff49deda2572476b7a649bd17b5/,
+    /gems-tabular-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0 -> ghcr\.io\/andymolecule\/gems-tabular-scorer@sha256:77bc19d75cb8185832f6506076215c63a33ea75c309906446333e66bf43a8bd3/,
   );
   assert.match(
     detail,
-    /gems-match-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f -> ghcr\.io\/andymolecule\/gems-match-scorer@sha256:315f4e058b8bcd86e16b77f49bb418bfa06392fe163000dd53841e9b516f9a64/,
+    /gems-ranking-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0 -> ghcr\.io\/andymolecule\/gems-ranking-scorer@sha256:6240d469c10c5325449e4aec584499f93397115ae1369682c5b7001a1d091582/,
+  );
+  assert.match(
+    detail,
+    /gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0 -> ghcr\.io\/andymolecule\/gems-match-scorer@sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9/,
   );
 });

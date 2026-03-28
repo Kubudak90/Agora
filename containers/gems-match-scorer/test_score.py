@@ -103,7 +103,7 @@ json_runtime_config = {
     },
     "submission_contract": {
         "version": "v1",
-        "kind": "opaque_file",
+        "kind": "json_file",
         "file": {
             "extension": ".json",
             "mime": "application/json",
@@ -142,7 +142,7 @@ structured_record_runtime_config = {
     },
     "submission_contract": {
         "version": "v1",
-        "kind": "opaque_file",
+        "kind": "json_file",
         "file": {
             "extension": ".json",
             "mime": "application/json",

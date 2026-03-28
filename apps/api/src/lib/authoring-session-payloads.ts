@@ -1,4 +1,5 @@
 import {
+  authoringCapabilitiesResponseSchema,
   type AuthoringSessionReadinessCheckOutput,
   type AuthoringSessionReadinessOutput,
   type AuthoringSessionValidationIssueOutput,
@@ -12,6 +13,7 @@ import {
   authoringSessionSchema,
   authoringSessionValidationSchema,
   getOfficialScorerMetric,
+  listAuthoringMetricCapabilities,
 } from "@agora/common";
 import type { AuthoringSessionRow } from "@agora/db";
 import {
@@ -79,37 +81,60 @@ function buildCompilation(compilation: CompilationResultOutput | null) {
   const metric = getOfficialScorerMetric(execution.template, execution.metric);
   const challengeSpec = compilation.challenge_spec;
   const submissionContract = compilation.submission_contract;
-
-  if (submissionContract.kind !== "csv_table") {
-    throw new Error(
-      "Authoring session compilation only supports csv_table submissions in the current runtime.",
-    );
-  }
+  const submissionContractPayload =
+    submissionContract.kind === "csv_table"
+      ? (() => {
+          const id = submissionContract.columns.id?.trim();
+          const value = submissionContract.columns.value?.trim();
+          if (!id || !value) {
+            throw new Error(
+              "Compiled CSV submission contracts must include explicit id and value columns. Next step: rebuild the session compilation and retry.",
+            );
+          }
+          return {
+            version: submissionContract.version,
+            kind: submissionContract.kind,
+            extension: submissionContract.file.extension ?? ".csv",
+            mime: submissionContract.file.mime ?? "text/csv",
+            max_bytes: submissionContract.file.max_bytes,
+            columns: {
+              required: submissionContract.columns.required,
+              id,
+              value,
+              allow_extra: submissionContract.columns.allow_extra,
+            },
+          };
+        })()
+      : submissionContract.kind === "json_file"
+        ? {
+            version: submissionContract.version,
+            kind: submissionContract.kind,
+            extension: submissionContract.file.extension ?? ".json",
+            mime: submissionContract.file.mime ?? "application/json",
+            max_bytes: submissionContract.file.max_bytes,
+          }
+        : {
+            version: submissionContract.version,
+            kind: submissionContract.kind,
+            extension: submissionContract.file.extension ?? null,
+            mime: submissionContract.file.mime ?? null,
+            max_bytes: submissionContract.file.max_bytes,
+          };
 
   return {
     metric: metric?.id ?? execution.metric,
     objective: execution.comparator,
-    evaluation_contract: execution.evaluation_contract,
-    submission_contract: {
-      version: submissionContract.version,
-      kind: submissionContract.kind,
-      extension: submissionContract.file.extension ?? ".csv",
-      mime: submissionContract.file.mime ?? "text/csv",
-      max_bytes: submissionContract.file.max_bytes,
-      columns: {
-        required: submissionContract.columns.required,
-        id:
-          submissionContract.columns.id ??
-          submissionContract.columns.required[0] ??
-          "id",
-        value:
-          submissionContract.columns.value ??
-          submissionContract.columns.required[1] ??
-          submissionContract.columns.required[0] ??
-          "value",
-        allow_extra: submissionContract.columns.allow_extra,
-      },
-    },
+    evaluation_contract:
+      execution.evaluation_contract.kind === "opaque_file"
+        ? {
+            kind: execution.evaluation_contract.kind,
+            file: {
+              extension: execution.evaluation_contract.file.extension ?? null,
+              mime: execution.evaluation_contract.file.mime ?? null,
+            },
+          }
+        : execution.evaluation_contract,
+    submission_contract: submissionContractPayload,
     reward: {
       total: challengeSpec.reward.total,
       currency: "USDC",
@@ -212,6 +237,16 @@ function buildReadiness(
   const unsupportedReason = validation.unsupported_reason;
   const hasCompiledSpec =
     session.compilation_json !== null || validation.dry_run_failure !== null;
+  const submissionKind =
+    session.authoring_ir_json?.execution.submission_kind ??
+    session.compilation_json?.submission_contract.kind ??
+    null;
+  const artifactBindingReadyMessage =
+    submissionKind === "csv_table"
+      ? "The hidden evaluation artifact and column mappings are resolved."
+      : submissionKind === "opaque_file"
+        ? "The hidden evaluation artifact and sample submission artifact are resolved."
+        : "The hidden evaluation artifact is resolved.";
 
   if (publicState === "ready" || publicState === "published") {
     return authoringSessionReadinessSchema.parse({
@@ -223,8 +258,7 @@ function buildReadiness(
       artifact_binding: buildReadinessCheck({
         status: "pass",
         code: "artifact_binding_ready",
-        message:
-          "The hidden evaluation artifact and column mappings are resolved.",
+        message: artifactBindingReadyMessage,
       }),
       scorer: buildReadinessCheck({
         status: "pass",
@@ -274,11 +308,18 @@ function buildReadiness(
   }
 
   const artifactBindingResolved =
-    Boolean(session.authoring_ir_json?.execution.evaluation_artifact_id) &&
-    Boolean(session.authoring_ir_json?.execution.evaluation_columns.id) &&
-    Boolean(session.authoring_ir_json?.execution.evaluation_columns.value) &&
-    Boolean(session.authoring_ir_json?.execution.submission_columns.id) &&
-    Boolean(session.authoring_ir_json?.execution.submission_columns.value);
+    submissionKind === "csv_table"
+      ? Boolean(session.authoring_ir_json?.execution.evaluation_artifact_id) &&
+        Boolean(session.authoring_ir_json?.execution.evaluation_columns.id) &&
+        Boolean(session.authoring_ir_json?.execution.evaluation_columns.value) &&
+        Boolean(session.authoring_ir_json?.execution.submission_columns.id) &&
+        Boolean(session.authoring_ir_json?.execution.submission_columns.value)
+      : submissionKind === "opaque_file"
+        ? Boolean(session.authoring_ir_json?.execution.evaluation_artifact_id) &&
+          Boolean(
+            session.authoring_ir_json?.execution.sample_submission_artifact_id,
+          )
+        : Boolean(session.authoring_ir_json?.execution.evaluation_artifact_id);
 
   const spec = dryRunFailure
     ? buildReadinessCheck({
@@ -324,6 +365,7 @@ function buildReadiness(
 
   const artifactBindingIssue = findIssueByField(validation.invalid_fields, [
     "evaluation_artifact",
+    "sample_submission_artifact",
     "evaluation_id_column",
     "evaluation_value_column",
     "submission_id_column",
@@ -336,8 +378,7 @@ function buildReadiness(
       ? buildReadinessCheck({
           status: "pass",
           code: "artifact_binding_ready",
-          message:
-            "The hidden evaluation artifact and column mappings are resolved.",
+          message: artifactBindingReadyMessage,
         })
       : artifactBindingIssue
         ? buildReadinessCheck({
@@ -349,6 +390,7 @@ function buildReadiness(
             message: artifactBindingIssue.message,
           })
         : missingFields.has("evaluation_artifact") ||
+            missingFields.has("sample_submission_artifact") ||
             missingFields.has("evaluation_id_column") ||
             missingFields.has("evaluation_value_column") ||
             missingFields.has("submission_id_column") ||
@@ -357,7 +399,11 @@ function buildReadiness(
               status: "pending",
               code: "artifact_binding_pending",
               message:
-                "Agora still needs a valid evaluation artifact binding and column mappings.",
+                submissionKind === "csv_table"
+                  ? "Agora still needs a valid evaluation artifact binding and column mappings."
+                  : submissionKind === "opaque_file"
+                    ? "Agora still needs a valid evaluation artifact binding and sample submission artifact."
+                    : "Agora still needs a valid evaluation artifact binding.",
             })
           : buildReadinessCheck({
               status: artifactBindingResolved ? "pass" : "pending",
@@ -437,6 +483,15 @@ export function buildSessionIntentCandidate(session: AuthoringSessionRow) {
 function buildResolved(session: AuthoringSessionRow) {
   const intent = buildSessionIntentCandidate(session);
   const execution = {
+    ...(session.authoring_ir_json?.execution.submission_kind
+      ? {
+          submission_kind: session.authoring_ir_json.execution.submission_kind,
+        }
+      : session.compilation_json?.submission_contract.kind
+        ? {
+            submission_kind: session.compilation_json.submission_contract.kind,
+          }
+        : {}),
     ...(session.compilation_json?.execution.metric
       ? { metric: session.compilation_json.execution.metric }
       : session.authoring_ir_json?.execution.metric
@@ -451,6 +506,12 @@ function buildResolved(session: AuthoringSessionRow) {
       ? {
           evaluation_artifact_id:
             session.authoring_ir_json.execution.evaluation_artifact_id,
+        }
+      : {}),
+    ...(session.authoring_ir_json?.execution.sample_submission_artifact_id
+      ? {
+          sample_submission_artifact_id:
+            session.authoring_ir_json.execution.sample_submission_artifact_id,
         }
       : {}),
     ...(session.authoring_ir_json?.execution.evaluation_columns.id
@@ -544,6 +605,42 @@ export function buildAuthoringSessionPayload(
     created_at: session.created_at,
     updated_at: session.updated_at,
     expires_at: session.expires_at,
+  });
+}
+
+export function buildAuthoringCapabilitiesPayload() {
+  return authoringCapabilitiesResponseSchema.parse({
+    data: {
+      metrics: listAuthoringMetricCapabilities().map((capability) => ({
+        metric: capability.metric,
+        label: capability.label,
+        objective: capability.objective,
+        submission_options: capability.submissionOptions.map((option) => ({
+          template_id: option.templateId,
+          template_label: option.templateLabel,
+          evaluator_archetype: option.evaluatorArchetype
+            ? {
+                id: option.evaluatorArchetype.id,
+                label: option.evaluatorArchetype.label,
+                description: option.evaluatorArchetype.description,
+              }
+            : null,
+          submission_kind: option.submissionKind,
+          required_fields: option.requiredExecutionFields,
+          guidance: {
+            summary: option.guidance.summary,
+            evaluation_artifact_description:
+              option.guidance.evaluationArtifactDescription,
+            submission_description: option.guidance.submissionDescription,
+            dry_run_description: option.guidance.dryRunDescription,
+            sample_submission_required:
+              option.guidance.sampleSubmissionRequired,
+            use_cases: option.guidance.useCases,
+            follow_up_topics: option.guidance.followUpTopics,
+          },
+        })),
+      })),
+    },
   });
 }
 

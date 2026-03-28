@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import {
-  resolveOfficialScorerMount,
   SCORER_RUNTIME_CONFIG_FILE_NAME,
   buildScorerRuntimeConfig,
   createCsvTableEvaluationContract,
+  createJsonFileEvaluationContract,
+  createOpaqueFileEvaluationContract,
   createRuntimePolicies,
+  resolveOfficialScorerMount,
 } from "../index.js";
-import { createCsvTableSubmissionContract } from "../schemas/submission-contract.js";
+import {
+  createCsvTableSubmissionContract,
+  createJsonFileSubmissionContract,
+  createOpaqueFileSubmissionContract,
+} from "../schemas/submission-contract.js";
 
 assert.equal(SCORER_RUNTIME_CONFIG_FILE_NAME, "agora-runtime.json");
 
@@ -49,5 +55,39 @@ assert.equal(runtime.submission_contract?.columns.value, "forecast");
 assert.equal(runtime.evaluation_contract?.kind, "csv_table");
 assert.equal(runtime.evaluation_contract?.columns.value, "label");
 assert.equal(runtime.policies.coverage_policy, "reject");
+
+const jsonRuntime = buildScorerRuntimeConfig({
+  template: "official_exact_match_v1",
+  metric: "exact_match",
+  mount: {
+    evaluationBundleName: "ground_truth.json",
+    submissionFileName: "submission.json",
+  },
+  submissionContract: createJsonFileSubmissionContract(),
+  evaluationContract: createJsonFileEvaluationContract(),
+});
+assert.equal(jsonRuntime.submission_contract?.kind, "json_file");
+assert.equal(jsonRuntime.evaluation_contract?.kind, "json_file");
+
+const opaqueRuntime = buildScorerRuntimeConfig({
+  template: "official_exact_match_v1",
+  metric: "exact_match",
+  mount: {
+    evaluationBundleName: "ground_truth.txt",
+    submissionFileName: "submission.py",
+  },
+  submissionContract: createOpaqueFileSubmissionContract({
+    extension: ".py",
+    mime: "text/x-python",
+  }),
+  evaluationContract: createOpaqueFileEvaluationContract({
+    extension: ".txt",
+    mime: "text/plain",
+  }),
+});
+assert.equal(opaqueRuntime.submission_contract?.kind, "opaque_file");
+assert.equal(opaqueRuntime.evaluation_contract?.kind, "opaque_file");
+assert.equal(opaqueRuntime.mount.evaluation_bundle_name, "ground_truth.txt");
+assert.equal(opaqueRuntime.mount.submission_file_name, "submission.py");
 
 console.log("scorer runtime tests passed");

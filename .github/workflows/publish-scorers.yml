@@ -8,8 +8,9 @@ on:
     paths:
       - "containers/**"
       - ".github/workflows/publish-scorers.yml"
-      - "packages/common/src/runtime-families.ts"
+      - "packages/common/src/official-scorer-catalog.ts"
       - "scripts/verify-official-scorers.mjs"
+      - "scripts/update-scorer-digests.ts"
 
 permissions:
   contents: read

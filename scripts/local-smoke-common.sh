@@ -49,6 +49,22 @@ local_smoke_ensure_log_dir() {
   export LOCAL_SMOKE_LOG_DIR
 }
 
+local_smoke_configure_local_ipfs_store() {
+  export AGORA_IPFS_LOCAL_DIR="${LOCAL_SMOKE_LOG_DIR}/ipfs-store"
+  mkdir -p "${AGORA_IPFS_LOCAL_DIR}"
+}
+
+local_smoke_configure_worker_validation_bridge() {
+  export AGORA_WORKER_INTERNAL_HOST="${AGORA_WORKER_INTERNAL_HOST:-127.0.0.1}"
+  export AGORA_WORKER_INTERNAL_PORT="${AGORA_WORKER_INTERNAL_PORT:-3400}"
+  export AGORA_WORKER_INTERNAL_TOKEN="${AGORA_WORKER_INTERNAL_TOKEN:-local-smoke-worker-token}"
+  export AGORA_WORKER_INTERNAL_URL="http://${AGORA_WORKER_INTERNAL_HOST}:${AGORA_WORKER_INTERNAL_PORT}"
+}
+
+local_smoke_configure_e2e_timing() {
+  export AGORA_E2E_DISPUTE_WINDOW_HOURS="${AGORA_E2E_DISPUTE_WINDOW_HOURS:-1}"
+}
+
 local_smoke_cleanup() {
   set +e
 
@@ -369,5 +385,8 @@ local_smoke_prepare_local_env() {
   local_smoke_apply_runtime_baseline
   local_smoke_reload_postgrest_schema_cache
   local_smoke_configure_submission_sealing
+  local_smoke_configure_local_ipfs_store
+  local_smoke_configure_worker_validation_bridge
+  local_smoke_configure_e2e_timing
   local_smoke_deploy_chain
 }

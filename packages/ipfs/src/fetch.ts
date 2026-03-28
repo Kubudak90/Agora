@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { loadIpfsConfig } from "@agora/common";
 import { DEFAULT_IPFS_GATEWAY } from "@agora/common";
+import { hasLocalIpfsStore, readBytesFromLocalStore } from "./local-store.js";
 
 let warnedSharedGateway = false;
 
@@ -63,6 +64,13 @@ function resolveGateway(cidOrUrl: string): string {
     return `${gateway}${bareHash}`;
   }
   return cidOrUrl;
+}
+
+async function maybeReadLocalStore(cidOrUrl: string): Promise<Uint8Array | null> {
+  if (!hasLocalIpfsStore() || !cidOrUrl.startsWith("ipfs://")) {
+    return null;
+  }
+  return await readBytesFromLocalStore(cidOrUrl);
 }
 
 function isRetryableStatus(status: number) {
@@ -142,18 +150,30 @@ async function fetchWithTimeoutAndRetry(url: string): Promise<Response> {
 }
 
 export async function getJSON<T = unknown>(cidOrUrl: string): Promise<T> {
+  const localBytes = await maybeReadLocalStore(cidOrUrl);
+  if (localBytes) {
+    return JSON.parse(new TextDecoder().decode(localBytes)) as T;
+  }
   const url = resolveGateway(cidOrUrl);
   const response = await fetchWithTimeoutAndRetry(url);
   return (await response.json()) as T;
 }
 
 export async function getText(cidOrUrl: string): Promise<string> {
+  const localBytes = await maybeReadLocalStore(cidOrUrl);
+  if (localBytes) {
+    return new TextDecoder().decode(localBytes);
+  }
   const url = resolveGateway(cidOrUrl);
   const response = await fetchWithTimeoutAndRetry(url);
   return await response.text();
 }
 
 export async function getFile(cidOrUrl: string): Promise<ArrayBuffer> {
+  const localBytes = await maybeReadLocalStore(cidOrUrl);
+  if (localBytes) {
+    return Uint8Array.from(localBytes).buffer;
+  }
   const url = resolveGateway(cidOrUrl);
   const response = await fetchWithTimeoutAndRetry(url);
   return await response.arrayBuffer();

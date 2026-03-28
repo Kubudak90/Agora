@@ -1,3 +1,4 @@
+import { allowance as readUsdcAllowance } from "@agora/chain";
 import {
   AGORA_TRACE_ID_HEADER,
   AUTHORING_PUBLISH_RUNTIME_CONFIG_NEXT_STEP,
@@ -20,6 +21,9 @@ import {
   uploadUrlRequestSchema,
   walletPublishPreparationSchema,
 } from "@agora/common";
+import AgoraFactoryAbiJson from "@agora/common/abi/AgoraFactory.json" with {
+  type: "json",
+};
 import {
   type AuthoringSessionRow,
   AuthoringSessionWriteConflictError,
@@ -34,10 +38,6 @@ import {
   updateAuthoringSession,
 } from "@agora/db";
 import { pinJSON } from "@agora/ipfs";
-import { allowance as readUsdcAllowance } from "@agora/chain";
-import AgoraFactoryAbiJson from "@agora/common/abi/AgoraFactory.json" with {
-  type: "json",
-};
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { type Abi, encodeFunctionData, parseUnits, zeroAddress } from "viem";
@@ -63,6 +63,7 @@ import {
   readAuthoringClientTelemetry,
 } from "../lib/authoring-session-observability.js";
 import {
+  buildAuthoringCapabilitiesPayload,
   buildAuthoringSessionListItemPayload,
   buildAuthoringSessionPayload,
   buildSessionIntentCandidate,
@@ -149,10 +150,7 @@ async function buildWalletPublishPreparation(input: {
   const config = readAuthoringPublishRuntimeConfig();
   const factoryAddress = config.factoryAddress as `0x${string}`;
   const usdcAddress = config.usdcAddress as `0x${string}`;
-  const rewardUnits = parseUnits(
-    String(challengeSpec.reward.total),
-    6,
-  );
+  const rewardUnits = parseUnits(String(challengeSpec.reward.total), 6);
   const minimumScoreWad = parseUnits(
     String(
       challengeSpec.minimum_score ??
@@ -613,6 +611,79 @@ function toRequestBodyObject(value: unknown) {
   return value as Record<string, unknown>;
 }
 
+function classifyRequestBody(value: unknown) {
+  if (value === null) {
+    return "null" as const;
+  }
+  if (Array.isArray(value)) {
+    return "array" as const;
+  }
+  if (typeof value === "object") {
+    return "object" as const;
+  }
+  return "primitive" as const;
+}
+
+function listTopLevelBodyKeys(value: unknown) {
+  const record = toRequestBodyObject(value);
+  if (!record) {
+    return [];
+  }
+  return Object.keys(record).slice(0, 25);
+}
+
+function listUnknownRequestKeys(error: z.ZodError) {
+  const keys = new Set<string>();
+  for (const issue of error.issues) {
+    if (
+      issue.code === "unrecognized_keys" &&
+      "keys" in issue &&
+      Array.isArray(issue.keys)
+    ) {
+      for (const key of issue.keys) {
+        if (typeof key === "string" && key.trim().length > 0) {
+          keys.add(key);
+        }
+      }
+    }
+  }
+  return [...keys];
+}
+
+function buildIngressTelemetryPayload(input: {
+  body?: unknown;
+  error?: z.ZodError;
+  invalidJson?: boolean;
+}): AuthoringEventInput["payload"] {
+  if (input.invalidJson) {
+    return {
+      ingress: {
+        body_kind: "invalid_json",
+      },
+    };
+  }
+
+  const firstIssue = input.error?.issues[0];
+  return {
+    ingress: {
+      body_kind: classifyRequestBody(input.body),
+      top_level_keys: listTopLevelBodyKeys(input.body),
+      ...(input.error
+        ? {
+            unknown_keys: listUnknownRequestKeys(input.error),
+            primary_issue: firstIssue
+              ? {
+                  code: firstIssue.code,
+                  path: firstIssue.path.map((segment) => String(segment)),
+                  message: firstIssue.message,
+                }
+              : undefined,
+          }
+        : {}),
+    },
+  };
+}
+
 function buildPublishRequestNextAction(body: unknown) {
   const record = toRequestBodyObject(body);
   if (!record) {
@@ -689,6 +760,7 @@ async function parseJsonBody<T extends z.ZodTypeAny>(
   } catch {
     return {
       ok: false as const,
+      telemetryPayload: buildIngressTelemetryPayload({ invalidJson: true }),
       response: jsonAuthoringSessionApiError(c, {
         status: 400,
         code: "invalid_request",
@@ -707,6 +779,10 @@ async function parseJsonBody<T extends z.ZodTypeAny>(
         : options.invalidRequestNextAction;
     return {
       ok: false as const,
+      telemetryPayload: buildIngressTelemetryPayload({
+        body,
+        error: parsed.error,
+      }),
       response: jsonAuthoringSessionApiError(c, {
         status: 400,
         code: "invalid_request",
@@ -724,7 +800,11 @@ async function parseJsonBody<T extends z.ZodTypeAny>(
 
 async function readDirectUpload(
   c: import("hono").Context<ApiEnv>,
-): Promise<{ bytes: Uint8Array; fileName: string | null } | null> {
+): Promise<{
+  bytes: Uint8Array;
+  fileName: string | null;
+  mimeType: string | null;
+} | null> {
   const contentType = c.req.header("content-type") ?? "";
 
   if (contentType.includes("multipart/form-data")) {
@@ -736,6 +816,7 @@ async function readDirectUpload(
     return {
       bytes: new Uint8Array(await file.arrayBuffer()),
       fileName: file.name,
+      mimeType: file.type || null,
     };
   }
 
@@ -751,12 +832,67 @@ async function readDirectUpload(
   return {
     bytes,
     fileName: c.req.header("x-file-name") ?? null,
+    mimeType: contentType || null,
   };
 }
 
 function normalizeFileName(fileName: string | null) {
   const normalized = fileName?.trim();
   return normalized && normalized.length > 0 ? normalized : "artifact";
+}
+
+function normalizeSubmissionKind(
+  value: unknown,
+): "csv_table" | "json_file" | "opaque_file" | null {
+  return value === "csv_table" ||
+    value === "json_file" ||
+    value === "opaque_file"
+    ? value
+    : null;
+}
+
+function normalizeStoredSubmissionKind(
+  value: unknown,
+  source: "authoring_ir" | "compilation",
+): "csv_table" | "json_file" | "opaque_file" | null {
+  const normalized = normalizeSubmissionKind(value);
+  if (normalized || value == null) {
+    return normalized;
+  }
+  const detail =
+    typeof value === "string" ? value.trim() : JSON.stringify(value);
+  throw new AgoraError(
+    "Agora could not continue because this session contains an unsupported stored submission kind.",
+    {
+      code: "service_unavailable",
+      status: 503,
+      retriable: false,
+      nextAction:
+        "Create a new session or ask Agora to migrate this session to the current authoring schema, then retry.",
+      details: {
+        source,
+        submission_kind: detail && detail.length > 0 ? detail : "unknown",
+      },
+    },
+  );
+}
+
+function resolveSubmissionKindOverride(input: {
+  requestValue?: "csv_table" | "json_file" | "opaque_file";
+  authoringIrValue?: unknown;
+  compilationValue?: unknown;
+}): "csv_table" | "json_file" | "opaque_file" | null {
+  if (input.requestValue !== undefined) {
+    return normalizeSubmissionKind(input.requestValue);
+  }
+  const authoringIrKind = normalizeStoredSubmissionKind(
+    input.authoringIrValue,
+    "authoring_ir",
+  );
+  if (authoringIrKind) {
+    return authoringIrKind;
+  }
+  return normalizeStoredSubmissionKind(input.compilationValue, "compilation");
 }
 
 async function ensureSessionVisibility(
@@ -993,7 +1129,9 @@ async function persistAssessmentResult(input: {
   updateAuthoringSessionImpl: typeof updateAuthoringSession;
   appendAuthoringSessionConversationLogImpl: typeof appendAuthoringSessionConversationLog;
   metricOverride?: string | null;
+  submissionKindOverride?: "csv_table" | "json_file" | "opaque_file" | null;
   evaluationArtifactIdOverride?: string | null;
+  sampleSubmissionArtifactIdOverride?: string | null;
   evaluationIdColumnOverride?: string | null;
   evaluationValueColumnOverride?: string | null;
   submissionIdColumnOverride?: string | null;
@@ -1018,8 +1156,17 @@ async function persistAssessmentResult(input: {
     intent: input.intentPatch,
     execution: {
       ...(input.metricOverride ? { metric: input.metricOverride } : {}),
+      ...(input.submissionKindOverride
+        ? { submission_kind: input.submissionKindOverride }
+        : {}),
       ...(input.evaluationArtifactIdOverride
         ? { evaluation_artifact_id: input.evaluationArtifactIdOverride }
+        : {}),
+      ...(input.sampleSubmissionArtifactIdOverride
+        ? {
+            sample_submission_artifact_id:
+              input.sampleSubmissionArtifactIdOverride,
+          }
         : {}),
       ...(input.evaluationIdColumnOverride
         ? { evaluation_id_column: input.evaluationIdColumnOverride }
@@ -1171,8 +1318,11 @@ async function persistAssessmentResult(input: {
       intent: assessedIntent.parsedIntent,
       uploadedArtifacts: input.uploadedArtifacts,
       metricOverride: input.metricOverride ?? undefined,
+      submissionKindOverride: input.submissionKindOverride ?? undefined,
       evaluationArtifactIdOverride:
         input.evaluationArtifactIdOverride ?? undefined,
+      sampleSubmissionArtifactIdOverride:
+        input.sampleSubmissionArtifactIdOverride ?? undefined,
       evaluationIdColumnOverride: input.evaluationIdColumnOverride ?? undefined,
       evaluationValueColumnOverride:
         input.evaluationValueColumnOverride ?? undefined,
@@ -1362,6 +1512,10 @@ export function createAuthoringSessionRoutes(
     registerChallengeFromTxHashImpl = registerChallengeFromTxHash,
   } = dependencies;
 
+  router.get("/capabilities", requireAuthoringAgentMiddleware, async (c) => {
+    return c.json(buildAuthoringCapabilitiesPayload());
+  });
+
   router.get("/sessions", requireAuthoringAgentMiddleware, async (c) => {
     const db = createSupabaseClientImpl(true);
     const sessions = await listAuthoringSessionsByCreatorImpl(
@@ -1424,6 +1578,7 @@ export function createAuthoringSessionRoutes(
             "Agora rejected the create request before session assessment.",
           httpStatus: 400,
           code: "invalid_request",
+          payload: parsed.telemetryPayload,
         });
         return parsed.response;
       }
@@ -1508,8 +1663,13 @@ export function createAuthoringSessionRoutes(
           updateAuthoringSessionImpl,
           appendAuthoringSessionConversationLogImpl,
           metricOverride: parsed.data.execution?.metric ?? null,
+          submissionKindOverride: normalizeSubmissionKind(
+            parsed.data.execution?.submission_kind,
+          ),
           evaluationArtifactIdOverride:
             parsed.data.execution?.evaluation_artifact_id ?? null,
+          sampleSubmissionArtifactIdOverride:
+            parsed.data.execution?.sample_submission_artifact_id ?? null,
           evaluationIdColumnOverride:
             parsed.data.execution?.evaluation_id_column ?? null,
           evaluationValueColumnOverride:
@@ -1575,6 +1735,7 @@ export function createAuthoringSessionRoutes(
           summary: "Agora rejected the patch request before session lookup.",
           httpStatus: 400,
           code: "invalid_request",
+          payload: parsed.telemetryPayload,
         });
         return parsed.response;
       }
@@ -1704,27 +1865,41 @@ export function createAuthoringSessionRoutes(
         visible.session.compilation_json?.execution.metric ??
         visible.session.authoring_ir_json?.execution.metric ??
         null;
-      const evaluationArtifactIdOverride =
-        parsed.data.execution?.evaluation_artifact_id ??
-        visible.session.authoring_ir_json?.execution.evaluation_artifact_id ??
-        null;
-      const evaluationIdColumnOverride =
-        parsed.data.execution?.evaluation_id_column ??
-        visible.session.authoring_ir_json?.execution.evaluation_columns.id ??
-        null;
-      const evaluationValueColumnOverride =
-        parsed.data.execution?.evaluation_value_column ??
-        visible.session.authoring_ir_json?.execution.evaluation_columns.value ??
-        null;
-      const submissionIdColumnOverride =
-        parsed.data.execution?.submission_id_column ??
-        visible.session.authoring_ir_json?.execution.submission_columns.id ??
-        null;
-      const submissionValueColumnOverride =
-        parsed.data.execution?.submission_value_column ??
-        visible.session.authoring_ir_json?.execution.submission_columns.value ??
-        null;
       try {
+        const submissionKindOverride = resolveSubmissionKindOverride({
+          requestValue: parsed.data.execution?.submission_kind,
+          authoringIrValue:
+            visible.session.authoring_ir_json?.execution.submission_kind,
+          compilationValue:
+            visible.session.compilation_json?.submission_contract.kind,
+        });
+        const evaluationArtifactIdOverride =
+          parsed.data.execution?.evaluation_artifact_id ??
+          visible.session.authoring_ir_json?.execution.evaluation_artifact_id ??
+          null;
+        const sampleSubmissionArtifactIdOverride =
+          parsed.data.execution?.sample_submission_artifact_id ??
+          visible.session.authoring_ir_json?.execution
+            .sample_submission_artifact_id ??
+          null;
+        const evaluationIdColumnOverride =
+          parsed.data.execution?.evaluation_id_column ??
+          visible.session.authoring_ir_json?.execution.evaluation_columns.id ??
+          null;
+        const evaluationValueColumnOverride =
+          parsed.data.execution?.evaluation_value_column ??
+          visible.session.authoring_ir_json?.execution.evaluation_columns
+            .value ??
+          null;
+        const submissionIdColumnOverride =
+          parsed.data.execution?.submission_id_column ??
+          visible.session.authoring_ir_json?.execution.submission_columns.id ??
+          null;
+        const submissionValueColumnOverride =
+          parsed.data.execution?.submission_value_column ??
+          visible.session.authoring_ir_json?.execution.submission_columns
+            .value ??
+          null;
         const result = await persistAssessmentResult({
           c,
           db,
@@ -1744,7 +1919,9 @@ export function createAuthoringSessionRoutes(
           updateAuthoringSessionImpl,
           appendAuthoringSessionConversationLogImpl,
           metricOverride,
+          submissionKindOverride,
           evaluationArtifactIdOverride,
+          sampleSubmissionArtifactIdOverride,
           evaluationIdColumnOverride,
           evaluationValueColumnOverride,
           submissionIdColumnOverride,
@@ -1798,6 +1975,47 @@ export function createAuthoringSessionRoutes(
             nextAction: error.nextAction ?? "Fix the request values and retry.",
           });
         }
+        if (
+          error instanceof AgoraError &&
+          error.code === "service_unavailable"
+        ) {
+          await recordRouteTelemetryEvent({
+            c,
+            db,
+            createAuthoringEventsImpl,
+            principal: c.get("authoringPrincipal"),
+            session: visible.session,
+            route: "patch",
+            event: "turn.validation_failed",
+            phase: "system",
+            actor: "system",
+            outcome: "blocked",
+            summary:
+              "Agora rejected the patch because the stored session execution state is incompatible with the active authoring schema.",
+            httpStatus: 503,
+            code: "service_unavailable",
+            payload: {
+              error: {
+                status: 503,
+                code: "service_unavailable",
+                message: error.message,
+                next_action:
+                  error.nextAction ??
+                  "Create a new session or migrate this session, then retry.",
+                details: error.details,
+              },
+            },
+          });
+          return jsonAuthoringSessionApiError(c, {
+            status: 503,
+            code: "service_unavailable",
+            message: error.message,
+            nextAction:
+              error.nextAction ??
+              "Create a new session or migrate this session, then retry.",
+            details: error.details,
+          });
+        }
         throw error;
       }
     },
@@ -1830,6 +2048,7 @@ export function createAuthoringSessionRoutes(
           summary: "Agora rejected the publish request before session lookup.",
           httpStatus: 400,
           code: "invalid_request",
+          payload: parsed.telemetryPayload,
         });
         return parsed.response;
       }
@@ -1950,7 +2169,10 @@ export function createAuthoringSessionRoutes(
           readUsdcAllowanceImpl,
         });
       } catch (error) {
-        if (error instanceof AgoraError && error.code === "service_unavailable") {
+        if (
+          error instanceof AgoraError &&
+          error.code === "service_unavailable"
+        ) {
           await recordRouteTelemetryEvent({
             c,
             db,
@@ -2166,6 +2388,7 @@ export function createAuthoringSessionRoutes(
             "Agora rejected the confirm-publish request before session lookup.",
           httpStatus: 400,
           code: "invalid_request",
+          payload: parsed.telemetryPayload,
         });
         return parsed.response;
       }
@@ -2199,8 +2422,7 @@ export function createAuthoringSessionRoutes(
           });
         }
         if (
-          challenge.tx_hash.toLowerCase() ===
-          parsed.data.tx_hash.toLowerCase()
+          challenge.tx_hash.toLowerCase() === parsed.data.tx_hash.toLowerCase()
         ) {
           return c.json({
             data: buildAuthoringSessionPayload(visible.session, { challenge }),
@@ -2547,6 +2769,7 @@ export function createAuthoringSessionRoutes(
         const artifact = await createDirectAuthoringSessionArtifactImpl({
           bytes: directUpload.bytes,
           fileName: normalizeFileName(directUpload.fileName),
+          mimeType: directUpload.mimeType,
         });
         await recordRouteTelemetryEvent({
           c,
@@ -2583,6 +2806,7 @@ export function createAuthoringSessionRoutes(
           summary: "Agora rejected the upload request body.",
           httpStatus: 400,
           code: "invalid_request",
+          payload: parsed.telemetryPayload,
         });
         return parsed.response;
       }

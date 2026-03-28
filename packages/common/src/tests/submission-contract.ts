@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   createCsvTableSubmissionContract,
+  createJsonFileSubmissionContract,
   createOpaqueFileSubmissionContract,
   deriveExpectedColumns,
   describeSubmissionArtifact,
@@ -50,5 +51,9 @@ const opaqueContract = createOpaqueFileSubmissionContract({
 });
 assert.equal(describeSubmissionArtifact(opaqueContract), ".zip file");
 assert.deepEqual(deriveExpectedColumns(opaqueContract), []);
+
+const jsonContract = createJsonFileSubmissionContract();
+assert.equal(describeSubmissionArtifact(jsonContract), "JSON file");
+assert.deepEqual(deriveExpectedColumns(jsonContract), []);
 
 console.log("submission contract tests passed");

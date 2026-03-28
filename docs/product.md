@@ -24,7 +24,7 @@ This doc is authoritative for: product concepts, actor roles, user-facing workfl
 - Payouts settle on-chain via smart contract escrow
 - 5 actors: Poster, Solver, Oracle, Verifier, Treasury
 - 3 primary interfaces: API, CLI, Web dashboard
-- 2 challenge types are turnkey from this repo today: reproducibility and prediction
+- official scorer inventory today covers table metrics, exact-match artifact scoring, ranking metrics such as `ndcg`, and structured-record validation
 - Official scoring methods are configured through one official scorer catalog plus the resolved execution contract; a new official method should not require worker/indexer branching
 - Historical malformed specs are intentionally unsupported; Agora does not reconstruct old submission formats at read time
 
@@ -90,7 +90,9 @@ flowchart TB
 **What the poster provides:**
 - Title and description of the problem
 - Public and private challenge artifacts (CSV, SDF, PDB files)
-- Either the official table scorer with an explicit execution contract, or a custom scoring container (Docker image) through Expert Mode
+- One official scorer lane from the registry, such as table metrics, ranking,
+  exact match, or structured-record validation, or a custom scoring container
+  (Docker image) through Expert Mode
 - Reward amount (USDC)
 - Deadline
 - Distribution type (winner-take-all, top 3, or proportional)

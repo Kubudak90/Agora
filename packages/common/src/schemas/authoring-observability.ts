@@ -132,8 +132,25 @@ export const authoringTelemetryRefsSchema = z
   })
   .strict();
 
+export const authoringIngressTelemetrySchema = z
+  .object({
+    body_kind: z.enum(["object", "array", "primitive", "null", "invalid_json"]),
+    top_level_keys: z.array(z.string().trim().min(1)).optional(),
+    unknown_keys: z.array(z.string().trim().min(1)).optional(),
+    primary_issue: z
+      .object({
+        code: z.string().trim().min(1),
+        path: z.array(z.string().trim().min(1)),
+        message: z.string().trim().min(1),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
 export const authoringTelemetryPayloadSchema = z
   .object({
+    ingress: authoringIngressTelemetrySchema.optional(),
     intent: partialChallengeIntentTransportSchema.optional(),
     execution: authoringSessionExecutionInputSchema.optional(),
     files: z.array(authoringSessionFileInputSchema).optional(),
@@ -212,6 +229,9 @@ export type AuthoringClientTelemetryOutput = z.infer<
 >;
 export type AuthoringTelemetryRefsOutput = z.infer<
   typeof authoringTelemetryRefsSchema
+>;
+export type AuthoringIngressTelemetryOutput = z.infer<
+  typeof authoringIngressTelemetrySchema
 >;
 export type AuthoringTelemetryPayloadOutput = z.infer<
   typeof authoringTelemetryPayloadSchema

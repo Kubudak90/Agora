@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  authoringCapabilitiesSchema,
   authoringArtifactResponseSchema,
   authoringSessionErrorEnvelopeSchema,
   authoringSessionResponseSchema,
@@ -16,6 +17,7 @@ const createRequest = createAuthoringSessionRequestSchema.parse({
   },
   execution: {
     metric: "spearman",
+    submission_kind: "csv_table",
   },
   provenance: {
     source: "beach",
@@ -23,14 +25,81 @@ const createRequest = createAuthoringSessionRequestSchema.parse({
   },
 });
 assert.equal(createRequest.execution?.metric, "spearman");
+assert.equal(createRequest.execution?.submission_kind, "csv_table");
 
 const patchRequest = patchAuthoringSessionRequestSchema.parse({
   execution: {
-    metric: "spearman",
+    metric: "exact_match",
+    submission_kind: "json_file",
     evaluation_artifact_id: "art-123",
   },
 });
 assert.equal(patchRequest.execution?.evaluation_artifact_id, "art-123");
+assert.equal(patchRequest.execution?.submission_kind, "json_file");
+
+const opaqueRequest = patchAuthoringSessionRequestSchema.parse({
+  execution: {
+    metric: "exact_match",
+    submission_kind: "opaque_file",
+    evaluation_artifact_id: "art-123",
+    sample_submission_artifact_id: "art-456",
+  },
+});
+assert.equal(
+  opaqueRequest.execution?.sample_submission_artifact_id,
+  "art-456",
+);
+assert.equal(opaqueRequest.execution?.submission_kind, "opaque_file");
+
+const capabilities = authoringCapabilitiesSchema.parse({
+  metrics: [
+    {
+      metric: "ndcg",
+      label: "NDCG",
+      objective: "maximize",
+      submission_options: [
+        {
+          template_id: "official_ranking_metric_v1",
+          template_label: "Official Ranking Metric V1",
+          evaluator_archetype: {
+            id: "structured_table_score",
+            label: "Structured Table Score",
+            description:
+              "Score a structured table submission against deterministic rules or hidden structured evaluation data.",
+          },
+          submission_kind: "csv_table",
+          required_fields: [
+            "metric",
+            "submission_kind",
+            "evaluation_artifact_id",
+            "evaluation_id_column",
+            "evaluation_value_column",
+            "submission_id_column",
+            "submission_value_column",
+          ],
+          guidance: {
+            summary:
+              "Score a solver CSV ranking against a hidden benchmark ranking with a deterministic ranking metric.",
+            evaluation_artifact_description:
+              "Upload the hidden benchmark CSV table that contains each item id and its hidden relevance or reference ranking signal.",
+            submission_description:
+              "Solvers submit a CSV table with one row per known item id and a numeric ranking score column.",
+            dry_run_description:
+              "Agora dry-runs the scorer with a synthetic CSV submission derived from the hidden benchmark ranking table.",
+            sample_submission_required: false,
+            use_cases: [
+              "Ranking benchmarks where solvers prioritize molecules, genes, papers, or search results against hidden relevance labels.",
+            ],
+            follow_up_topics: [
+              "Which column uniquely identifies each ranked item?",
+            ],
+          },
+        },
+      ],
+    },
+  ],
+});
+assert.equal(capabilities.metrics[0]?.submission_options[0]?.template_id, "official_ranking_metric_v1");
 
 const transportDomainPatch = patchAuthoringSessionRequestSchema.parse({
   intent: {

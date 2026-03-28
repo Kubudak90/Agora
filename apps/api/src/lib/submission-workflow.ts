@@ -21,7 +21,7 @@ import {
   getRequiredSubmissionResultFormat,
   hasSubmissionSealPublicConfig,
   isSubmissionResultFormatCompatible,
-  isValidPinnedSpecCid,
+  isValidStoredIpfsUri,
   loadConfig,
   resolveChallengeRuntimeConfigFromPlanCache,
 } from "@agora/common";
@@ -409,11 +409,11 @@ export async function createSubmissionIntentWorkflow(
 ) {
   const normalizedResultCid = input.resultCid.trim();
   const traceId = input.traceId ?? input.requestId;
-  if (!isValidPinnedSpecCid(normalizedResultCid)) {
+  if (!isValidStoredIpfsUri(normalizedResultCid)) {
     throw new SubmissionWorkflowError(
       400,
       "SUBMISSION_CID_INVALID",
-      "`resultCid` must be a valid pinned ipfs:// CID. Next step: pin the solver payload first, then retry.",
+      "`resultCid` must be a valid stored ipfs:// URI. Next step: pin the solver payload first, then retry.",
     );
   }
 
@@ -674,11 +674,11 @@ export async function registerSubmissionWorkflow(input: {
 }) {
   const normalizedResultCid = input.resultCid.trim();
   const traceId = input.traceId ?? input.requestId;
-  if (!isValidPinnedSpecCid(normalizedResultCid)) {
+  if (!isValidStoredIpfsUri(normalizedResultCid)) {
     throw new SubmissionWorkflowError(
       400,
       "SUBMISSION_CID_INVALID",
-      "`resultCid` must be a valid pinned ipfs:// CID. Next step: pin the solver payload first, then retry.",
+      "`resultCid` must be a valid stored ipfs:// URI. Next step: pin the solver payload first, then retry.",
     );
   }
 

@@ -65,6 +65,7 @@ export const configSchema = z.object({
     .optional(),
   AGORA_PINATA_JWT: z.string().min(1).optional(),
   AGORA_IPFS_GATEWAY: z.string().url().optional(),
+  AGORA_IPFS_LOCAL_DIR: z.string().min(1).optional(),
   AGORA_SUBMISSION_SEAL_KEY_ID: z.string().min(1).optional(),
   AGORA_SUBMISSION_SEAL_PUBLIC_KEY_PEM: z.string().min(1).optional(),
   AGORA_SUBMISSION_OPEN_PRIVATE_KEY_PEM: z.string().min(1).optional(),
@@ -273,6 +274,7 @@ const submissionSealPrivateKeyringSchema = z.record(
 export const ipfsConfigSchema = configSchema.pick({
   AGORA_PINATA_JWT: true,
   AGORA_IPFS_GATEWAY: true,
+  AGORA_IPFS_LOCAL_DIR: true,
 });
 export type AgoraIpfsConfig = z.infer<typeof ipfsConfigSchema>;
 

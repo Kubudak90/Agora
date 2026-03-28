@@ -12,6 +12,8 @@ import { pinFile } from "@agora/ipfs";
 import type { z } from "zod";
 import {
   detectAuthoringArtifactColumns,
+  normalizeArtifactFileName,
+  normalizeArtifactMimeType,
   normalizeExternalArtifactsForDraft,
 } from "./authoring-artifacts.js";
 
@@ -189,9 +191,13 @@ export async function normalizeAuthoringSessionFileInputs(input: {
 export async function createDirectAuthoringSessionArtifact(input: {
   bytes: Uint8Array;
   fileName: string;
+  mimeType?: string | null;
   pinFileImpl?: typeof pinFile;
 }) {
-  const safeFileName = path.basename(input.fileName).trim() || "artifact";
+  const safeFileName = normalizeArtifactFileName({
+    fileName: path.basename(input.fileName).trim() || "artifact",
+    mimeType: input.mimeType,
+  });
   const pinFileImpl = input.pinFileImpl ?? pinFile;
 
   let tempDir: string | null = null;
@@ -208,12 +214,14 @@ export async function createDirectAuthoringSessionArtifact(input: {
       id: undefined,
       uri,
       file_name: safeFileName,
+      mime_type: normalizeArtifactMimeType(input.mimeType) ?? undefined,
       size_bytes: input.bytes.byteLength,
       source_url: null,
       role: null,
       detected_columns: detectAuthoringArtifactColumns({
         bytes: input.bytes,
         fileName: safeFileName,
+        mimeType: input.mimeType,
       }),
     });
   } finally {

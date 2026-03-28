@@ -41,6 +41,26 @@ export const csvTableEvaluationContractSchema = z.object({
   columns: csvTableEvaluationColumnsSchema,
 });
 
+export const jsonFileEvaluationContractSchema = z.object({
+  kind: z.literal("json_file"),
+});
+
+export const opaqueFileEvaluationContractSchema = z.object({
+  kind: z.literal("opaque_file"),
+  file: z
+    .object({
+      extension: z.string().min(1).optional(),
+      mime: z.string().min(1).optional(),
+    })
+    .strict(),
+});
+
+export const evaluationContractSchema = z.union([
+  csvTableEvaluationContractSchema,
+  jsonFileEvaluationContractSchema,
+  opaqueFileEvaluationContractSchema,
+]);
+
 export const scorerRuntimePoliciesSchema = z.object({
   coverage_policy: coveragePolicyEnum.default("ignore"),
   duplicate_id_policy: duplicateIdPolicyEnum.default("ignore"),
@@ -56,7 +76,7 @@ export const scorerRuntimeConfigSchema = z.object({
     submission_file_name: z.string().min(1),
   }),
   submission_contract: submissionContractSchema.optional(),
-  evaluation_contract: csvTableEvaluationContractSchema.optional(),
+  evaluation_contract: evaluationContractSchema.optional(),
   policies: scorerRuntimePoliciesSchema.default({
     coverage_policy: "ignore",
     duplicate_id_policy: "ignore",
@@ -66,6 +86,15 @@ export const scorerRuntimeConfigSchema = z.object({
 
 export type CsvTableEvaluationContractOutput = z.output<
   typeof csvTableEvaluationContractSchema
+>;
+export type JsonFileEvaluationContractOutput = z.output<
+  typeof jsonFileEvaluationContractSchema
+>;
+export type OpaqueFileEvaluationContractOutput = z.output<
+  typeof opaqueFileEvaluationContractSchema
+>;
+export type EvaluationContractOutput = z.output<
+  typeof evaluationContractSchema
 >;
 export type ScorerRuntimePoliciesOutput = z.output<
   typeof scorerRuntimePoliciesSchema
@@ -91,6 +120,27 @@ export function createCsvTableEvaluationContract(input: {
   });
 }
 
+export function createJsonFileEvaluationContract(): JsonFileEvaluationContractOutput {
+  return jsonFileEvaluationContractSchema.parse({
+    kind: "json_file",
+  });
+}
+
+export function createOpaqueFileEvaluationContract(
+  input: {
+    extension?: string;
+    mime?: string;
+  } = {},
+): OpaqueFileEvaluationContractOutput {
+  return opaqueFileEvaluationContractSchema.parse({
+    kind: "opaque_file",
+    file: {
+      ...(input.extension ? { extension: input.extension } : {}),
+      ...(input.mime ? { mime: input.mime } : {}),
+    },
+  });
+}
+
 export function buildScorerRuntimeConfig(input: {
   template?: string | null;
   metric?: string | null;
@@ -99,7 +149,7 @@ export function buildScorerRuntimeConfig(input: {
     submissionFileName: string;
   };
   submissionContract?: SubmissionContractOutput | null;
-  evaluationContract?: CsvTableEvaluationContractOutput | null;
+  evaluationContract?: EvaluationContractOutput | null;
   policies?: Partial<ScorerRuntimePoliciesOutput> | null;
 }): ScorerRuntimeConfigOutput {
   return scorerRuntimeConfigSchema.parse({

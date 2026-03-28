@@ -502,12 +502,14 @@ try {
   process.env.AGORA_FACTORY_ADDRESS = undefined;
   process.env.AGORA_USDC_ADDRESS = undefined;
   process.env.AGORA_IPFS_GATEWAY = "https://example-gateway.invalid/ipfs/";
+  process.env.AGORA_IPFS_LOCAL_DIR = "/tmp/agora-ipfs-local";
   resetConfigCache();
   const ipfsConfig = loadIpfsConfig();
   assert.equal(
     ipfsConfig.AGORA_IPFS_GATEWAY,
     "https://example-gateway.invalid/ipfs/",
   );
+  assert.equal(ipfsConfig.AGORA_IPFS_LOCAL_DIR, "/tmp/agora-ipfs-local");
 
   process.env.AGORA_RPC_URL = "https://example-rpc.invalid";
   process.env.AGORA_FACTORY_ADDRESS =
