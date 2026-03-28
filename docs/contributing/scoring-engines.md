@@ -71,7 +71,9 @@ Each catalog entry owns:
 - runner limits
 - supported metrics
 - allowed policies
-- `mount`
+- compatible evaluation/submission contract-kind pairs
+- submission-kind runtime mounts
+- non-routing authoring guidance strings for agents and UI copy
 - official release-platform contract (`linux/amd64` and `linux/arm64`)
 
 This is the only official scoring config layer.
@@ -82,6 +84,107 @@ verification paths outside the worker hot path.
 
 Official scorer catalog entries may also declare scorer-facing runtime defaults that
 the pipeline serializes into `/input/agora-runtime.json` for the container.
+
+## Registry contract
+
+The official scorer catalog is both:
+
+- the only official runtime capability registry
+- the only official authoring-discovery registry for standard scoring
+
+That means the catalog entry shape must be explicit and validated in
+`@agora/common`, not left as an informal TypeScript object.
+
+Each official scorer entry should define exactly:
+
+- template id
+- pinned image digest and release tag
+- supported metrics
+- supported submission kinds
+- compatible evaluation/submission contract-kind pairs
+- mount defaults per submission kind
+- runner limits
+- authoring support flags
+- human guidance metadata for each supported submission kind
+- optional evaluator archetype metadata per submission mode
+- optional scorer discovery metadata for internal authoring assistance
+
+Human guidance metadata is descriptive only. It exists so agents and UI copy can
+explain:
+
+- what the hidden evaluation artifact represents
+- what solvers submit
+- what dry-run will do
+- whether a sample submission is required
+- which common use cases this scorer lane fits
+- which follow-up topics a poster will likely need to clarify
+
+It must not become a second routing surface.
+
+Every official lane must also make its dry-run contract explicit. Registry
+metadata and scorer behavior must agree on whether the lane uses:
+
+- a synthetic submission derived from hidden evaluation data
+- a rubric-derived synthetic submission for structured validation
+- or a poster-supplied sample submission artifact
+
+Do not rely on vague “JSON support” or “opaque support” labels alone. The lane
+must define the exact deterministic dry-run strategy that gets a session to
+`ready`.
+
+For the current structured-record validation lane, keep the rubric contract
+explicit and narrow:
+
+- `required_fields` or legacy alias `required_sections`
+- `non_empty_array_fields`
+- `allowed_string_values`
+
+If the scorer grows beyond that, update the shared rubric schema in
+`@agora/common` and the scorer runtime together.
+
+Do not add a public `evaluation_mode` enum or a parallel authoring classifier.
+Routing stays:
+
+- `metric + submission_kind -> template`
+
+The guidance strings help explain the scorer lane. They do not choose it.
+
+Internal authoring assistance may read additional registry metadata such as:
+
+- evaluator archetype ids
+- use-case lists
+- follow-up topic lists
+- keyword hints
+
+That assistance must still compile into the same registry-backed tuple:
+
+- `metric + submission_kind -> template`
+
+The registry is the only thing the worker trusts. Interactive authoring help is
+allowed to suggest lanes, but not to invent a second execution model.
+
+## Registration principles
+
+When adding a new official scorer, follow these rules:
+
+- extend the validated catalog contract first
+- keep runtime capability and authoring capability in the same entry
+- keep human guidance in metadata strings, not routing enums
+- do not add worker, API, or indexer branches for normal scorer additions
+- if a mount filename convention changes, ship a new template version instead of
+  mutating an existing one in place
+
+Versioning rule:
+
+- changing container image behavior only -> publish a new image and update the
+  registry to the immutable `sha-<git-commit>` tag plus pinned digest for that
+  image
+- changing the scorer contract shape or mounted filenames -> publish a new
+  template id such as `official_*_v2`
+
+Stable tags such as `:v1` may still exist as release aliases, but the official
+registry should prefer the immutable `sha-<git-commit>` tag when binding a
+template to a concrete published image.
 
 ### `packages/common/src/schemas/challenge-spec.ts`
 
@@ -109,6 +212,7 @@ It owns:
 
 1. Add or update the catalog entry in `packages/common/src/official-scorer-catalog.ts`.
 2. Publish the scorer Docker image.
+   - the canonical registry input tag should be `sha-<git-commit>`
    - official scorer tags must publish as a multi-arch manifest list for
      `linux/amd64` and `linux/arm64`
 3. If the new method also needs a new authoring experience, add or update authoring defaults in `packages/common/src/challenges/templates.ts`.

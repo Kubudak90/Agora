@@ -162,7 +162,8 @@ registry during compilation.
 Current V1 registry direction:
 
 - each official template owns its pinned image digest
-- authoring resolves templates from metric, not from caller-supplied image refs
+- authoring resolves templates from `metric + submission_kind`, not from
+  caller-supplied image refs
 - new scoring surface should land as new registry entries, not ad hoc image maps
 
 `gems-generated-scorer:v1` is the generated-scorer runner and should remain
@@ -171,8 +172,10 @@ entry.
 
 ### 4.3 Explicit Mappings Always
 
-For table-based challenges, the final execution contract must always carry
-explicit mappings.
+The final execution contract must always carry any family-specific bindings the
+selected scorer template needs.
+
+For table-based challenges, that means explicit column mappings.
 
 Examples:
 
@@ -181,8 +184,9 @@ Examples:
 - submission id column
 - submission value column
 
-These mappings may be inferred during authoring, but they must be explicit in
-the resolved execution contract before `ready`.
+For non-table families, the same rule still applies even when the binding is
+not a column map. Agora may infer or normalize caller input, but the resolved
+execution contract must still be explicit before `ready`.
 
 The poster should use their own domain column names. Agora is responsible for
 normalizing those names into the scorer contract.
@@ -294,39 +298,74 @@ Comparator is therefore:
 
 This is challenge-local configuration, not a global permanent setting.
 
-### 4.7 First Cut Scope
+### 4.7 Public Selector And Template Resolution
 
-The first cut of the redesigned execution model is table-based only.
+Standard authoring should expose one public execution selector:
 
-V1 scope:
+- `submission_kind`
 
-- CSV or equivalent structured table evaluation
-- explicit id/value column mappings
-- official Agora scorer image
+Current standard-authoring values:
+
+- `csv_table`
+- `json_file`
+- `opaque_file`
+
+Rules:
+
+- callers do not choose raw template ids
+- callers do not choose scorer images
+- Agora resolves the official template from the canonical compatibility tuple:
+  `metric + submission_kind`
+- the resolved `template` stays part of the compiled/public execution contract
+  for transparency, but it is not a caller-authored field
+- `challenge_type` remains product metadata and does not route execution
+- in Phase 1 standard authoring, `challenge_type` is derived server-side from the
+  resolved template: `official_table_metric_v1 -> prediction`, all other standard
+  templates -> `custom`
+
+The official scorer catalog must enforce one authoring-time invariant:
+
+- each standard-authoring `metric + submission_kind` tuple resolves to exactly
+  one official template
+
+If the tuple is ambiguous or unsupported, the session must not become `ready`.
+
+### 4.8 Phase 1 Standard-Authoring Scope
+
+The first implementation slice of the unified model is intentionally narrow.
+
+Phase 1 scope:
+
+- `csv_table` submission/evaluation contracts
+- `json_file` submission/evaluation contracts
+- `opaque_file` submission/evaluation contracts for poster-supplied sample files
+- official Agora scorer image resolved from the catalog
 - deterministic metric-based execution
-
-Deferred:
-
-- JSON record scoring
-- bundle/code judging
-- opaque file judging
+- family-specific dry-run that proves the exact compiled contract can execute
 
 Rationale:
 
-- the flexible table scorer path covers the current benchmark-style science
-  bounty needs
-- one working execution path is better than several half-built paths
-- expansion to other submission kinds can happen after the table path is proven
-  end-to-end
+- this proves the unified contract without speculative abstractions
+- `json_file` is the smallest real non-table lane that exercises the contract
+  union end to end
+- `opaque_file` has no generic synthetic dry-run story, so standard authoring
+  must require a poster-supplied sample submission artifact instead of
+  pretending Agora can synthesize one
 
-### 4.8 One Hidden Evaluation Artifact In V1
+Still deferred:
+
+- bundle/code judging beyond the currently supported official template lanes
+- any family that requires poster-supplied runtime code without a deterministic
+  official scorer template
+
+### 4.9 One Hidden Evaluation Artifact In V1
 
 V1 requires exactly one hidden evaluation artifact in the final execution
 contract.
 
 Rationale:
 
-- the scorer container should take one hidden ground-truth table
+- the scorer container should take one hidden ground-truth artifact
 - one hidden input keeps execution deterministic and easy to reason about
 - multi-hidden-artifact scoring is a future scorer capability, not a V1
   authoring concern
@@ -334,7 +373,7 @@ Rationale:
 Visible supporting artifacts may still exist, but they do not count as hidden
 evaluation inputs.
 
-### 4.9 Registry-Backed Official Scoring Contract
+### 4.10 Registry-Backed Official Scoring Contract
 
 The public execution model should stop depending on user-facing concepts such as
 `ranking`, `docking`, or `tabular_regression`.
@@ -344,9 +383,9 @@ public execution model is:
 
 - one registry-backed official scorer contract surface
 - one hidden evaluation artifact
-- one submission table contract
+- one submission contract
 - one metric
-- explicit column mappings
+- explicit family-specific bindings
 
 The authoring contract should adapt to poster-defined column names without
 forcing agents to choose runtime mechanics directly.
@@ -356,7 +395,7 @@ Current direction:
 - registry-backed official templates derive their scorer image and limits
   internally
 
-### 4.10 Visible Artifacts Are Solver Context, Not Scorer Inputs
+### 4.11 Visible Artifacts Are Solver Context, Not Scorer Inputs
 
 Visible artifacts are for solver context only.
 
@@ -372,24 +411,30 @@ The scorer should not read visible artifacts in V1.
 
 The scorer should only read:
 
-- one hidden evaluation table
-- the solver submission table
+- one hidden evaluation artifact
+- the solver submission artifact
 - metric semantics
-- explicit column mappings
+- explicit family-specific bindings
 
 Design rule:
 
 - visible artifacts help solvers work
 - hidden evaluation artifact plus submission are the scorer inputs
 
-### 4.11 One Hidden Evaluation Table Rule
+### 4.12 One Hidden Evaluation Contract Rule
 
 The hidden evaluation artifact follows the same flexibility rule as the solver
-submission table.
+submission artifact.
 
-V1 requires:
+Phase 1 requires:
 
-- exactly one hidden evaluation table artifact
+- exactly one hidden evaluation artifact
+- one explicit evaluation contract
+- one explicit submission contract
+- compatibility between those contracts and the resolved template
+
+For `csv_table`, V1 still requires:
+
 - one explicit `evaluation_id_column`
 - one explicit primary `evaluation_value_column`
 - any other required evaluation columns listed explicitly when needed
@@ -402,10 +447,10 @@ The poster should be able to declare domain-native names such as:
 - `reference_rank`
 - `reference_score`
 
-Extra columns are allowed by default and ignored by the scorer unless the
-execution contract explicitly says otherwise.
+For `json_file`, the evaluation contract is the JSON artifact itself plus the
+resolved family semantics. There are no table columns to collect.
 
-### 4.12 Metric Support Comes From The Official Scorer, Not A Hardcoded Public Whitelist
+### 4.13 Metric Support Comes From The Official Scorer, Not A Hardcoded Public Whitelist
 
 Agora should not define challenge validity by a small hardcoded public metric
 list.
@@ -431,16 +476,89 @@ V1 still needs one internal source of truth for scorer capabilities. That
 source of truth should be the chosen official scorer template version, not the
 old family-era registry.
 
-### 4.13 Canonical Scorer Container Contract
+The public API should expose a registry-backed capability view at
+`GET /api/authoring/capabilities` so agents can discover supported
+`metric + submission_kind` pairs, required execution fields, and scorer guidance
+before
+authoring.
 
-The broad official table scorer should execute against one simple contract:
+That capability surface should remain descriptive, not prescriptive. It should
+help agents understand the current official scorer lanes without introducing a
+second routing model.
 
-- one hidden evaluation table
-- one solver submission table
+Required capability payload shape:
+
+- `metric`
+- `label`
+- `objective`
+- `submission_options`
+- for each submission option:
+  - `template_id`
+  - `template_label`
+  - `evaluator_archetype`
+  - `submission_kind`
+  - `required_fields`
+  - `guidance`
+
+Required guidance fields:
+
+- `summary`
+- `evaluation_artifact_description`
+- `submission_description`
+- `dry_run_description`
+- `sample_submission_required`
+- `use_cases`
+- `follow_up_topics`
+
+### 4.14 Internal Scoring-Intent Compiler
+
+Agora may run an internal scorer-intent helper during create/patch assessment.
+
+Its job is not to choose execution secretly. Its job is to:
+
+- read the current official scorer registry metadata
+- inspect the current structured intent plus uploaded artifact hints
+- suggest the closest supported scorer lane
+- produce clearer `awaiting_input` guidance when the caller has not yet supplied
+  enough structured execution fields
+
+Hard rules:
+
+- no new public route
+- no new public session state
+- no public `evaluation_mode` enum
+- no caller-hidden template selection
+- no runtime behavior that bypasses the official scorer registry
+
+Allowed behavior:
+
+- prefer a clearly implied non-CSV `submission_kind` over the legacy
+  `csv_table` fallback when the caller omitted `submission_kind` and the current
+  metric plus artifact shape make the scorer lane unambiguous
+- suggest one or more registry-backed metric/submission-kind pairs in
+  validation messages and candidate values
+- point the caller at likely follow-up topics derived from the chosen scorer
+  lane metadata
+
+This is still one model:
+
+- poster intent
+- internal scorer-intent hinting
+- `metric + submission_kind -> template`
+- deterministic compile
+- dry-run
+- publish
+
+### 4.14 Canonical Scorer Container Contract
+
+Every official scorer template should execute against one explicit contract:
+
+- one hidden evaluation artifact
+- one solver submission artifact
 - one config object describing how to score them
 - one score output
 
-Conceptually:
+`csv_table` conceptually looks like:
 
 ```text
 /input/ground_truth.csv
@@ -459,16 +577,41 @@ Conceptually:
   { "score": 0.92 }
 ```
 
+`json_file` conceptually looks like:
+
+```text
+/input/ground_truth.json
+/input/submission.json
+/input/config.json
+  {
+    "metric": "exact_match",
+    "comparator": "maximize"
+  }
+
+/output/score.json
+  { "score": 1.0 }
+```
+
 The scorer does not need to know whether the challenge was previously called
-`ranking`, `docking`, or `tabular_regression`.
+`ranking`, `docking`, `tabular_regression`, or "JSON evaluation."
 
 It only needs:
 
-- the two input tables
+- the two input artifacts
 - the resolved metric/comparator
-- the resolved column mappings
+- the resolved family-specific bindings
 
-### 4.14 Legacy Runtime Family Labels Are Replaced In The New Path
+Design rule:
+
+- do not add a caller-visible scoring-mode enum between poster intent and the
+  scorer registry
+- if agents need better explanations, add descriptive metadata to the official
+  scorer registry and expose it through capabilities
+- keep routing and human guidance separate
+- internal scorer-intent hinting must also read the same registry metadata,
+  rather than inventing a second scoring ontology
+
+### 4.15 Legacy Runtime Family Labels Are Replaced In The New Path
 
 The redesigned public authoring path should fully replace old user-facing family
 labels such as:
@@ -526,19 +669,28 @@ Hard-cut rule:
 
 Standard authoring in V1 means:
 
-- one registry-backed official scorer template selected from the metric
-- one hidden evaluation table artifact
-- one solver submission table contract
+- one registry-backed official scorer template selected from
+  `metric + submission_kind`
+- one hidden evaluation artifact
+- one solver submission contract
 - one metric
 - one derived comparator
-- explicit column mappings
+- explicit family-specific bindings
+
+Phase 1 standard-authoring families:
+
+- `csv_table`
+- `json_file`
 
 Current standard-authoring examples:
 
 - template id: resolved from the official scorer registry
+- caller-facing selector: `submission_kind`
 - scorer image: exact pinned digest from the same registry
-- the examples below continue to use `official_table_metric_v1` because the
-  active authoring surface is still the csv-table contract
+- `official_table_metric_v1` remains the canonical table example
+- `official_exact_match_v1` is the first non-table standard-authoring target
+- `official_ranking_metric_v1` is the first expanded official ranking lane and
+  currently owns `ndcg` for CSV ranking submissions
 
 Other scorer containers may still exist in the repository as experiments or
 future work, but they are not part of the active official authoring/runtime
@@ -561,9 +713,23 @@ Target ownership:
 
 - one file owns template id, image, supported metrics, mount, limits, and
   policy capability
+- the same catalog entry also owns descriptive scorer guidance for authoring and
+  solver-facing explanations
 - release verification, authoring validation, worker preflight, and digest
   resolution all read from that same file
 - no separate "bouncer list" is allowed
+
+Target contract rule:
+
+- the catalog entry shape itself must be validated in shared code
+- adding a new official scorer should mean adding one validated registry entry,
+  not wiring another map in another package
+
+Versioning rule:
+
+- if the mounted scorer contract changes materially, such as renaming
+  `ground_truth.*` to `evaluation.*`, publish a new template version instead of
+  mutating the old entry in place
 
 ### 5.3 Public vs Trusted Challenge Definition Surfaces
 
@@ -580,6 +746,40 @@ definition privacy for private evaluation artifacts, not solver-answer sealing.
 The target active public schema is:
 
 ```ts
+type SubmissionKindV1 = "csv_table" | "json_file" | "opaque_file";
+
+type CsvTableContractV1 = {
+  kind: "csv_table";
+  columns: {
+    required: string[];
+    id: string;
+    value: string;
+    allow_extra: boolean;
+  };
+};
+
+type JsonFileContractV1 = {
+  kind: "json_file";
+  mime_type: "application/json";
+  file_name?: string;
+};
+
+type OpaqueFileContractV1 = {
+  kind: "opaque_file";
+  extension?: string;
+  mime_type?: string;
+  file_name?: string;
+};
+
+type EvaluationContractV1 =
+  | CsvTableContractV1
+  | JsonFileContractV1
+  | OpaqueFileContractV1;
+type SubmissionContractV1 =
+  | CsvTableContractV1
+  | JsonFileContractV1
+  | OpaqueFileContractV1;
+
 type PublicChallengeArtifactV5 =
   | {
       artifact_id: string;
@@ -613,15 +813,7 @@ type PublicChallengeSpecV5 = {
     metric: string;
     comparator: "maximize" | "minimize";
     evaluation_artifact_id: string;
-    evaluation_contract: {
-      kind: "csv_table";
-      columns: {
-        required: string[];
-        id: string;
-        value: string;
-        allow_extra: boolean;
-      };
-    };
+    evaluation_contract: EvaluationContractV1;
     policies: {
       coverage_policy: "ignore" | "reject" | "penalize";
       duplicate_id_policy: "ignore" | "reject";
@@ -649,11 +841,18 @@ Rules:
 - `execution` is the only execution source of truth in the public spec
 - `submission_contract` is the only solver-submission source of truth in the
   public spec
+- `submission_contract.kind` is the canonical persisted form of the caller's
+  chosen `submission_kind`; do not store `submission_kind` separately in the
+  compiled spec
 - `artifacts` is the only artifact-visibility source of truth in the public
   spec
 - every public-spec artifact must have a stable `artifact_id`
 - `execution.evaluation_artifact_id` must reference exactly one artifact whose
   `visibility` is `private`
+- `execution.template` must be the unique official catalog resolution for the
+  tuple `execution.metric + submission_contract.kind`
+- `execution.evaluation_contract.kind` and `submission_contract.kind` must be
+  compatible with `execution.template`
 - public artifacts must include a dereferenceable `uri`
 - private artifacts in the public spec must not include `uri`
 - public API payloads, public spec payloads, and public gateway links must
@@ -704,15 +903,7 @@ type ExecutionPlanCacheV1 = {
     timeout_ms: number;
   };
   evaluation_artifact_uri: string; // trusted private URI
-  evaluation_contract: {
-    kind: "csv_table";
-    columns: {
-      required: string[];
-      id: string;
-      value: string;
-      allow_extra: boolean;
-    };
-  };
+  evaluation_contract: EvaluationContractV1;
   submission_contract: SubmissionContractV1;
   policies: {
     coverage_policy: "ignore" | "reject" | "penalize";
@@ -752,6 +943,8 @@ These values are canonical once and only once:
 - `evaluation_artifact_uri` -> stored only in trusted/private execution state
   such as `execution_plan_json` and private authoring-session publish state;
   never in the public spec
+- submission-kind choice -> stored as `submission_contract.kind`, not as a
+  second top-level execution field
 - submission table columns -> stored in `submission_contract`, not inside
   `execution`
 - visible artifact membership -> stored in `artifacts`, not inside `execution`
@@ -801,9 +994,11 @@ Rules:
   has a documented architecture-specific dependency that Agora has explicitly
   accepted
 
-### 5.7 V1 Comparison Semantics
+### 5.7 V1 Family Semantics
 
-The V1 scorer contract is fixed and deterministic:
+The V1 scorer contract is fixed and deterministic per supported family.
+
+`csv_table` semantics:
 
 - join solver submission rows to hidden evaluation rows using the resolved id
   columns
@@ -812,11 +1007,37 @@ The V1 scorer contract is fixed and deterministic:
 - compute one metric
 - interpret the result using one comparator
 
+`json_file` semantics:
+
+- stage one hidden evaluation JSON file
+- stage one solver submission JSON file
+- execute the template-defined deterministic comparison for the chosen metric
+- interpret the result using one comparator
+
+Current official JSON lanes include:
+
+- `exact_match` with a hidden reference JSON artifact
+- `validation_score` with a hidden JSON rubric or validation contract
+
+For the current structured-record validation lane, the hidden rubric contract is
+intentionally narrow. The supported keys are:
+
+- `required_fields` or legacy alias `required_sections`
+- `non_empty_array_fields`
+- `allowed_string_values`
+
+Dry-run remains family-specific inside `json_file`:
+
+- exact-match JSON lanes may use an exact-copy synthetic submission derived from
+  the hidden reference artifact
+- structured-record validation lanes must derive a deterministic sample JSON
+  submission from the hidden rubric rather than echoing the rubric itself
+
 The poster chooses only:
 
-- which artifact is the hidden evaluation table
-- what the submission contract is
-- which columns are the id/value columns
+- which artifact is the hidden evaluation artifact
+- what the submission kind is
+- any family-specific bindings the selected kind requires
 - which metric to use
 
 Everything else comes from the official scorer catalog and the resolved
@@ -833,24 +1054,28 @@ This is a hard rule, not a suggestion.
 
 ### 6.1 V1 Routing Boundary
 
-In V1, Agora should keep asking while the challenge can still be reduced to:
+In V1, Agora should keep asking while the challenge can still be reduced to one
+supported deterministic execution family.
 
-- one solver submission table
-- one hidden evaluation table
-- one deterministic metric
-- one concrete scoring comparison
+Phase 1 supported families:
+
+- one solver submission table + one hidden evaluation table + one deterministic
+  metric + one concrete scoring comparison
+- one solver submission JSON file + one hidden evaluation JSON file + one
+  deterministic metric + one concrete scoring comparison
 
 Stay in `awaiting_input` when the poster still needs to provide or fix:
 
 - metric choice
-- column mapping
+- submission kind
+- family-specific bindings such as column mapping
 - hidden/public artifact decisions
 - evaluation file format
 - other scorer configuration details
 - temporary official scorer dependency outages
 
 Move to `rejected` only when the challenge fundamentally cannot be reduced to
-deterministic table scoring under the current official framework.
+deterministic scoring under the current official framework.
 
 Examples:
 
@@ -865,92 +1090,74 @@ compatibility wrapper that preserves the split-registry model underneath.
 
 ### 7.1 File-Level Plan
 
-#### Historical split: scorer image whitelist module
+#### `packages/common/src/official-scorer-catalog.ts`
 
-Delete this file.
+Keep this as the only execution-capability registry and add one authoring
+resolver API:
 
-Replacement:
+- resolve template from `metric + submission_kind`
+- validate that the tuple resolves to exactly one authoring-supported template
+- expose template-supported submission kinds and mounts from the same source
 
-- move OCI image parsing, repository matching, and digest-resolution helpers
-  into a small utility such as `packages/common/src/oci-image.ts`
-- do not keep `OFFICIAL_SCORER_IMAGES`
+The catalog remains the single source of truth for:
 
-Reason:
-
-- the official runtime set should come from the official scorer catalog, not a
-  second whitelist
-
-#### Historical split: execution-template schema module
-
-Replace this file with a single official scorer catalog module, ideally named:
-
-- `packages/common/src/official-scorer-catalog.ts`
-
-Responsibilities:
-
-- template id schema derived from catalog keys
-- official scorer image reference
-- supported metrics and comparator semantics
-- allowed runtime policy values
+- template id
+- pinned image
+- metric comparator
+- submission-kind support
 - mount names
-- default runtime limits
-- digest-resolution helper entry points
+- limits
 
-V1 catalog target:
+#### `packages/common/src/schemas/submission-contract.ts`
 
-- standard-authoring entries are explicit registry rows, not hardcoded literals
-- callers must not assume there is only one authoring-capable official template
+Extend the canonical submission-contract union to cover the Phase 1 families:
 
-#### Executable-template routing
+- `csv_table`
+- `json_file`
+- `opaque_file`
 
-Completed cleanup:
+Do not add speculative structure beyond what the active templates need.
 
-- there is no exported `evaluator-contract` executable-template module anymore
-- the official scorer catalog is the only executable-template registry
-- new scorer families must register through that catalog instead of creating a
-  second routing surface
+For `opaque_file`, the contract should carry only the file metadata Agora needs
+to validate uploads and derive mount filenames from the compiled contract.
 
+#### `packages/common/src/schemas/scorer-runtime.ts`
 #### `packages/common/src/schemas/execution-contract.ts`
 
-Keep this file, but simplify it to the canonical execution object only.
+Replace the CSV-only evaluation contract with a canonical evaluation-contract
+union that matches the standard-authoring families:
 
-Target responsibilities:
+- `csv_table`
+- `json_file`
 
-- `execution` schema
-- evaluation contract schema
-- policy schema reuse
-- no nested copy of template/image/metric/comparator
-- no submission-contract mirror
+The execution contract should validate compatibility across:
+
+- `template`
+- `metric`
+- `evaluation_contract.kind`
+- `submission_contract.kind`
 
 #### `packages/common/src/schemas/challenge-spec.ts`
 
-Rewrite this file around the public pinned `schema_version: 5` shape plus the
-trusted private execution-plan cache.
+Replace `requireCsvTableSubmissionContract()` with one compatibility validator
+for the resolved execution bundle.
 
-Changes:
+Responsibilities:
 
-- rename top-level `evaluation` to `execution`
-- remove nested `execution_contract`
-- remove all "field X must match nested field X" validation
-- validate `execution` against the official scorer catalog
-- validate `submission_contract` independently
+- validate the public `execution` object
+- validate `submission_contract`
+- validate template compatibility against the catalog
 - validate that `execution.evaluation_artifact_id` points at one private
   artifact in the public spec
-- require every artifact to have a stable `artifact_id`
-- require public artifacts to include `uri`
-- require private artifacts in the public spec to omit `uri`
-- keep the real `execution.evaluation_artifact_uri` only in trusted/private
-  execution-plan state
-- derive any worker/runtime cache from trusted execution state +
-  `submission_contract`, not from the public spec alone when the challenge has
-  private evaluation data
-- delete active-path parsing and tests that assume public specs expose
-  `execution.evaluation_artifact_uri`
+- route mount resolution through the same submission-kind value that came from
+  `submission_contract.kind`
+
+Do not keep per-file hardcoded CSV assumptions once the compatibility validator
+exists.
 
 #### `packages/common/src/challenges/templates.ts`
 
-Reduce this file to authoring defaults only, or rename it to make that role
-explicit.
+Reduce this file to authoring defaults only.
 
 Allowed responsibilities:
 
@@ -960,99 +1167,147 @@ Allowed responsibilities:
 
 Disallowed responsibilities:
 
-- execution-template routing
-- compatibility-type inference
+- template resolution
+- submission-kind routing
 - execution behavior branching
 
-`challenge_type` remains a product/UX taxonomy, not a scorer-routing key.
+`challenge_type` remains product metadata, not a runtime selector.
 
-#### `apps/api/src/lib/authoring-compiler.ts`
+#### `packages/common/src/schemas/authoring-session-api.ts`
 
-Refactor the compiler to resolve one canonical execution object.
+Add the one new public execution selector:
+
+- `submission_kind`
 
 Rules:
 
-- resolve the standard template internally
+- callers still must not send `template`
+- callers still must not send `scorer_image`
+- `csv_table` fields remain family-specific
+- `json_file` must not require table columns
+- `opaque_file` must supply `sample_submission_artifact_id`
+- omitted `submission_kind` falls back to `csv_table` during migration
+
+#### `apps/api/src/lib/authoring-compiler.ts`
+
+Refactor the compiler around one family-aware proposal builder.
+
+Rules:
+
+- resolve template from `metric + submission_kind`
 - derive comparator from metric
 - bind the hidden evaluation artifact
+- for `opaque_file`, bind a private `sample_submission_artifact_id` used only
+  during authoring dry-run
+- build `evaluation_contract`
 - build `submission_contract`
 - build `execution`
 - dry-run using that exact object
-- stop compiling to duplicated `evaluation` + nested `execution_contract`
+- derive `challenge_type` from the resolved template instead of hardcoding
+  `type: "prediction"` as an execution surrogate
+
+#### `apps/api/src/lib/authoring-dry-run.ts`
+
+Make dry-run explicitly family-specific:
+
+- `csv_table`: keep the current synthetic submission path
+- `json_file`: add a deterministic synthetic submission generator for the
+  active JSON family
+  - exact-match JSON may use an exact-copy sample submission
+  - structured-record validation must derive a valid sample record from the
+    hidden rubric
+- `opaque_file`: require a poster-supplied sample submission artifact and use
+  that exact file for dry-run instead of synthesis
+
+`ready` still requires a successful dry-run. Unsupported dry-run families must
+not be marked `ready`.
+
+`sample_submission_artifact_id` is authoring-only state:
+
+- it may appear in the private session/IR
+- it must not appear in the published challenge spec
+- it must never be exposed to solvers
+
+For `opaque_file`, Agora must be able to derive a concrete extension for both:
+
+- the hidden evaluation artifact
+- the sample submission artifact
+
+Derivation order:
+
+- explicit filename extension
+- recognized MIME-type fallback
+
+If neither yields a concrete extension, the session must remain
+`awaiting_input`; Agora must not compile an opaque contract with ambiguous file
+types.
 
 #### `apps/api/src/lib/authoring-checklist.ts`
+#### `apps/api/src/lib/authoring-session-payloads.ts`
 
 Read from the canonical execution object and official scorer catalog only.
-
-Do not infer execution semantics from challenge type or legacy family labels.
-
-#### `apps/api/src/lib/authoring-session-payloads.ts`
 
 Expose:
 
 - execution metric
-- objective/comparator
+- comparator
 - exact pinned scorer image
-- evaluation artifact URI
-- evaluation columns
+- evaluation contract
 - submission contract
 - resource limits derived from the official scorer catalog
 
 Do not expose or depend on duplicate nested execution fields.
 
-#### `packages/db/src/queries/challenges.ts`
+For `opaque_file`, mount filenames must be derived centrally from the compiled
+contracts rather than hardcoded in the pipeline. If the compiled submission
+contract expects `.py`, the scorer must receive `submission.py`, not
+`submission.bin`.
 
-Persist:
+#### `packages/db` + worker/runtime
 
-- `execution_plan_json`
-
-Do not persist:
-
-- `evaluation_template`
-- `execution_template`
-- any second execution identity field outside the plan
-
-#### `apps/api/src/worker/scoring.ts`
-
-Read only:
+Persist and read only:
 
 - `execution_plan_json`
 
-Do not re-resolve execution behavior from challenge type, compatibility type,
-or legacy preset labels.
+Do not add new per-family execution identity columns. The worker, scorer
+pipeline, Docker runner, and executor should continue consuming the resolved
+plan rather than re-deciding challenge families.
 
-#### `packages/scorer/src/pipeline.ts`
+#### Tests and OpenAPI
 
-Take:
+Add and update coverage for:
 
-- pinned scorer image
-- mount
-- evaluation contract
-- submission contract
-- policies
-
-The pipeline remains generic. It should not know challenge families.
-
-#### Tests
-
-Replace tests that assert duplicated execution fields with tests that assert:
-
-- catalog is the only official runtime source of truth
-- challenge specs contain one canonical execution object
-- execution plans derive deterministically from challenge specs
-- exact digest resolution is required for canonical official specs
-- challenge type defaults do not control worker execution
+- `metric + submission_kind -> template` uniqueness
+- `json_file` request/compile/spec validation
+- `opaque_file` request/compile/spec validation with a sample submission artifact
+- execution/evaluation/submission contract compatibility
+- family-specific dry-run behavior
+- backward-compatible omission of `submission_kind`
+- OpenAPI docs that describe the public `submission_kind` selector and contract
+  unions
+- contract-derived mount filenames for file-based families
 
 ### 7.2 Cutover Sequence
 
 Use this order:
 
-1. land the spec and file-boundary changes first
-2. introduce the official scorer catalog
-3. rewrite challenge spec + execution plan schemas
-4. rewire authoring compiler and worker/runtime readers
-5. delete split registries and dead compatibility helpers
-6. update tests and release-verification scripts
+1. land the spec updates first
+2. add `submission_kind` and the template-resolution helper in
+   `@agora/common`
+3. introduce the evaluation/submission contract unions in shared schemas
+4. replace the hardcoded CSV compatibility checks in `challenge-spec`
+5. rewire the authoring compiler to resolve from `metric + submission_kind`
+6. land `json_file` dry-run and end-to-end tests
+7. derive `challenge_type` from resolved execution instead of defaulting every
+   standard challenge to `prediction`
+8. add sanitized ingress telemetry for parse failures, including unknown keys and
+   the primary validation path
+9. update OpenAPI, payload builders, and checklist rendering
+10. add `sample_submission_artifact_id` and `opaque_file` family validation
+11. derive opaque mount filenames from the compiled contract extension instead
+   of static `.bin` names
+12. land `opaque_file` dry-run against the poster-supplied sample submission
+   and expose the capability only after tests pass
 
 ## 8. No-Drift Rules
 

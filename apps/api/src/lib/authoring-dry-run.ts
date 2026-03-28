@@ -1,7 +1,9 @@
 import {
   AgoraError,
+  STRUCTURED_RECORD_RUBRIC_EXPECTED_KEYS_SUMMARY,
   type DryRunPreviewOutput,
   type TrustedChallengeSpecOutput,
+  structuredRecordRubricSchema,
   resolveChallengeExecutionFromTrustedSpec,
 } from "@agora/common";
 import { getText } from "@agora/ipfs";
@@ -71,13 +73,144 @@ function summarizeDryRunScore(input: {
   return normalizedScore;
 }
 
+function buildStructuredRecordRubricValidationMessage(input: {
+  issues: Array<{
+    code: string;
+    message: string;
+    path: Array<string | number>;
+    keys?: string[];
+  }>;
+}) {
+  const unexpectedKeysIssue = input.issues.find(
+    (issue) => issue.code === "unrecognized_keys" && issue.keys?.length,
+  );
+  if (unexpectedKeysIssue?.keys?.length) {
+    return `Agora could not derive a structured-record dry-run submission because the rubric includes unsupported keys: ${unexpectedKeysIssue.keys.join(", ")}. Expected rubric keys: ${STRUCTURED_RECORD_RUBRIC_EXPECTED_KEYS_SUMMARY}. Next step: fix the rubric keys and retry.`;
+  }
+
+  const primaryIssue = input.issues[0];
+  const pathSummary =
+    primaryIssue?.path && primaryIssue.path.length > 0
+      ? `${primaryIssue.path.join(".")}: `
+      : "";
+  return `Agora could not derive a structured-record dry-run submission because the rubric is invalid. ${pathSummary}${primaryIssue?.message ?? "Expected rubric keys: " + STRUCTURED_RECORD_RUBRIC_EXPECTED_KEYS_SUMMARY + "."} Expected rubric keys: ${STRUCTURED_RECORD_RUBRIC_EXPECTED_KEYS_SUMMARY}. Next step: fix the rubric and retry.`;
+}
+
+function buildStructuredRecordSampleSubmissionResult(
+  bundleText: string,
+): AuthoringStepResult<{ content: string }> {
+  let rubricDocument: unknown;
+  try {
+    rubricDocument = JSON.parse(bundleText);
+  } catch {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_DRY_RUN_EVALUATION_FORMAT_UNSUPPORTED",
+      message:
+        "Agora could not derive a structured-record dry-run submission because the evaluation artifact is not valid JSON. Next step: upload a valid JSON rubric and retry.",
+      nextAction: "upload a valid JSON rubric and retry.",
+      blockingLayer: "dry_run",
+      field: "execution",
+      missingFields: [],
+      candidateValues: [],
+      reasonCodes: ["dry_run_evaluation_format_unsupported"],
+      warnings: [],
+    });
+  }
+
+  if (
+    !rubricDocument ||
+    typeof rubricDocument !== "object" ||
+    Array.isArray(rubricDocument)
+  ) {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_DRY_RUN_EVALUATION_FORMAT_UNSUPPORTED",
+      message:
+        "Agora could not derive a structured-record dry-run submission because the evaluation artifact is not a JSON object. Next step: upload a JSON rubric object and retry.",
+      nextAction: "upload a JSON rubric object and retry.",
+      blockingLayer: "dry_run",
+      field: "execution",
+      missingFields: [],
+      candidateValues: [],
+      reasonCodes: ["dry_run_evaluation_format_unsupported"],
+      warnings: [],
+    });
+  }
+
+  const parsedRubric = structuredRecordRubricSchema.safeParse(rubricDocument);
+  if (!parsedRubric.success) {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_DRY_RUN_EVALUATION_FORMAT_UNSUPPORTED",
+      message: buildStructuredRecordRubricValidationMessage({
+        issues: parsedRubric.error.issues.map((issue) => ({
+          code: issue.code,
+          message: issue.message,
+          path: issue.path,
+          keys: "keys" in issue && Array.isArray(issue.keys) ? issue.keys : undefined,
+        })),
+      }),
+      nextAction: "fix the rubric and retry.",
+      blockingLayer: "dry_run",
+      field: "execution",
+      missingFields: [],
+      candidateValues: [],
+      reasonCodes: ["dry_run_evaluation_format_unsupported"],
+      warnings: [],
+    });
+  }
+
+  const rubric = parsedRubric.data;
+  const submission: Record<string, unknown> = {};
+  for (const field of rubric.required_fields) {
+    submission[field] = `sample_${field}`;
+  }
+  for (const field of rubric.non_empty_array_fields) {
+    submission[field] = [`sample_${field}`];
+  }
+  for (const [field, allowedValues] of Object.entries(
+    rubric.allowed_string_values,
+  )) {
+    submission[field] = allowedValues[0];
+  }
+
+  return stepOk({
+    content: JSON.stringify(submission),
+  });
+}
+
 async function buildSubmissionSourceResult(input: {
   challengeSpec: TrustedChallengeSpecOutput;
+  sampleSubmissionArtifactUri?: string;
   getTextImpl: GetTextFn;
-}): Promise<AuthoringStepResult<{ content: string }>> {
+}): Promise<AuthoringStepResult<{ content?: string; cid?: string }>> {
   const execution = resolveChallengeExecutionFromTrustedSpec(
     input.challengeSpec,
   );
+  const submissionContract = input.challengeSpec.submission_contract;
+  if (submissionContract.kind === "opaque_file") {
+    if (!input.sampleSubmissionArtifactUri?.trim()) {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_DRY_RUN_SAMPLE_SUBMISSION_REQUIRED",
+        message:
+          "Opaque-file dry-run needs a sample submission artifact. Next step: attach the sample submission file and retry.",
+        nextAction: "attach the sample submission file and retry.",
+        blockingLayer: "dry_run",
+        field: "sample_submission_artifact",
+        missingFields: ["sample_submission_artifact"],
+        candidateValues: [],
+        reasonCodes: ["dry_run_sample_submission_required"],
+        warnings: [],
+      });
+    }
+
+    return stepOk({
+      cid: input.sampleSubmissionArtifactUri,
+    });
+  }
+
   const evaluationUri = execution.execution.evaluation_artifact_uri;
   if (!evaluationUri) {
     return stepFailure({
@@ -95,13 +228,58 @@ async function buildSubmissionSourceResult(input: {
     });
   }
 
-  if (input.challengeSpec.submission_contract.kind !== "csv_table") {
+  const bundleText = await input.getTextImpl(evaluationUri);
+  if (submissionContract.kind === "json_file") {
+    if (bundleText.trim().length === 0) {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_DRY_RUN_EMPTY_EVALUATION_BUNDLE",
+        message:
+          "Agora could not build a dry-run submission because the evaluation bundle is empty. Next step: upload a non-empty evaluation file and retry.",
+        nextAction: "upload a non-empty evaluation file and retry.",
+        blockingLayer: "dry_run",
+        field: "execution",
+        missingFields: [],
+        candidateValues: [],
+        reasonCodes: ["dry_run_empty_evaluation_bundle"],
+        warnings: [],
+      });
+    }
+
+    if (execution.metric === "validation_score") {
+      return buildStructuredRecordSampleSubmissionResult(bundleText);
+    }
+
+    try {
+      JSON.parse(bundleText);
+    } catch {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_DRY_RUN_EVALUATION_FORMAT_UNSUPPORTED",
+        message:
+          "Agora could not derive a dry-run submission because the evaluation artifact is not valid JSON. Next step: upload a valid JSON evaluation file and retry.",
+        nextAction: "upload a valid JSON evaluation file and retry.",
+        blockingLayer: "dry_run",
+        field: "execution",
+        missingFields: [],
+        candidateValues: [],
+        reasonCodes: ["dry_run_evaluation_format_unsupported"],
+        warnings: [],
+      });
+    }
+
+    return stepOk({
+      content: bundleText,
+    });
+  }
+
+  if (submissionContract.kind !== "csv_table") {
     return stepFailure({
       kind: "awaiting_input",
       code: "AUTHORING_DRY_RUN_UNSUPPORTED_CONTRACT",
       message:
-        "V1 dry-run requires a csv_table submission contract. Next step: use a table submission format and retry.",
-      nextAction: "use a table submission format and retry.",
+        "This submission contract is not supported by standard dry-run yet. Next step: choose a supported submission format and retry.",
+      nextAction: "choose a supported submission format and retry.",
       blockingLayer: "dry_run",
       field: "execution",
       missingFields: [],
@@ -111,7 +289,6 @@ async function buildSubmissionSourceResult(input: {
     });
   }
 
-  const bundleText = await input.getTextImpl(evaluationUri);
   const rows = parseCsv(bundleText);
   if (rows.length === 0) {
     return stepFailure({
@@ -129,14 +306,16 @@ async function buildSubmissionSourceResult(input: {
     });
   }
 
-  const submissionContract = input.challengeSpec.submission_contract;
-  if (submissionContract.kind !== "csv_table") {
+  const submissionColumns = submissionContract.columns;
+  const submissionIdColumn = submissionColumns.id;
+  const submissionValueColumn = submissionColumns.value;
+  if (execution.execution.evaluation_contract.kind !== "csv_table") {
     return stepFailure({
       kind: "awaiting_input",
       code: "AUTHORING_DRY_RUN_UNSUPPORTED_CONTRACT",
       message:
-        "V1 dry-run requires a csv_table submission contract. Next step: use a table submission format and retry.",
-      nextAction: "use a table submission format and retry.",
+        "The evaluation contract is not compatible with table dry-run. Next step: choose a supported execution family and retry.",
+      nextAction: "choose a supported execution family and retry.",
       blockingLayer: "dry_run",
       field: "execution",
       missingFields: [],
@@ -145,10 +324,6 @@ async function buildSubmissionSourceResult(input: {
       warnings: [],
     });
   }
-
-  const submissionColumns = submissionContract.columns;
-  const submissionIdColumn = submissionColumns.id;
-  const submissionValueColumn = submissionColumns.value;
   const evaluationColumns = execution.execution.evaluation_contract.columns;
   if (!submissionIdColumn || !submissionValueColumn) {
     return stepFailure({
@@ -203,6 +378,7 @@ async function buildSubmissionSourceResult(input: {
 export async function executeAuthoringDryRunResult(
   input: {
     challengeSpec: TrustedChallengeSpecOutput;
+    sampleSubmissionArtifactUri?: string;
     timeoutMs: number;
   },
   dependencies: {
@@ -218,6 +394,7 @@ export async function executeAuthoringDryRunResult(
   );
   const submission = await buildSubmissionSourceResult({
     challengeSpec: input.challengeSpec,
+    sampleSubmissionArtifactUri: input.sampleSubmissionArtifactUri,
     getTextImpl,
   });
   if (!submission.ok) {
@@ -267,7 +444,14 @@ export async function executeAuthoringDryRunResult(
 
     return stepOk({
       status: "validated",
-      summary: `Agora executed the official scorer against a sample submission derived from the hidden evaluation table and got ${sampleScore}.`,
+      summary:
+        input.challengeSpec.submission_contract.kind === "csv_table"
+          ? `Agora executed the official scorer against a sample submission derived from the hidden evaluation table and got ${sampleScore}.`
+          : input.challengeSpec.submission_contract.kind === "json_file"
+            ? execution.metric === "validation_score"
+              ? `Agora executed the official scorer against a structured JSON sample submission derived from the hidden validation rubric and got ${sampleScore}.`
+              : `Agora executed the official scorer against an exact-copy sample submission derived from the hidden evaluation artifact and got ${sampleScore}.`
+            : `Agora executed the official scorer against the poster-supplied sample submission artifact and got ${sampleScore}.`,
       sample_score: sampleScore,
     });
   } finally {
@@ -278,6 +462,7 @@ export async function executeAuthoringDryRunResult(
 export async function executeAuthoringDryRun(
   input: {
     challengeSpec: TrustedChallengeSpecOutput;
+    sampleSubmissionArtifactUri?: string;
     timeoutMs: number;
   },
   dependencies: {

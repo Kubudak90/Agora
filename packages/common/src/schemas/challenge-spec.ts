@@ -7,11 +7,13 @@ import {
   type OfficialScorerComparatorOutput,
   type OfficialScorerTemplateIdOutput,
   isOfficialScorerImage,
+  listOfficialScorerSubmissionKinds,
   resolveOfficialScorerImage,
   resolveOfficialScorerLimits,
   resolveOfficialScorerMount,
   resolvePinnedOfficialScorerImage,
   validateOfficialScorerBinding,
+  validateOfficialScorerContractKindsStructured,
   validateOfficialScorerMetric,
 } from "../official-scorer-catalog.js";
 import type {
@@ -30,7 +32,7 @@ import {
   pinnedChallengeExecutionSchema,
 } from "./execution-contract.js";
 import type {
-  CsvTableEvaluationContractOutput,
+  EvaluationContractOutput,
   ScorerRuntimePoliciesOutput,
 } from "./scorer-runtime.js";
 import {
@@ -81,14 +83,17 @@ const rewardTotalSchema = z
     (value) => decimalStringPattern.test(value),
     `reward.total must be a decimal string with at most ${CHALLENGE_LIMITS.rewardDecimals} decimal places`,
   )
-  .refine((value) => {
-    const parsed = Number(value);
-    return (
-      Number.isFinite(parsed) &&
-      parsed >= CHALLENGE_LIMITS.rewardMinUsdc &&
-      parsed <= CHALLENGE_LIMITS.rewardMaxUsdc
-    );
-  }, `reward.total must be between ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMinUsdc)} and ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMaxUsdc)}`);
+  .refine(
+    (value) => {
+      const parsed = Number(value);
+      return (
+        Number.isFinite(parsed) &&
+        parsed >= CHALLENGE_LIMITS.rewardMinUsdc &&
+        parsed <= CHALLENGE_LIMITS.rewardMaxUsdc
+      );
+    },
+    `reward.total must be between ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMinUsdc)} and ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMaxUsdc)}`,
+  );
 
 const artifactBaseSchema = z.object({
   artifact_id: z.string().trim().min(1),
@@ -164,18 +169,12 @@ function findDuplicatePublicArtifactKey(
   return null;
 }
 
-function requireCsvTableSubmissionContract(
+function validateSubmissionContractForSpec(
   submissionContract: SubmissionContractOutput,
   ctx: z.RefinementCtx,
 ) {
   if (submissionContract.kind !== "csv_table") {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["submission_contract"],
-      message:
-        "V1 challenge specs require a csv_table submission_contract. Next step: use a table submission format and retry.",
-    });
-    return null;
+    return submissionContract;
   }
 
   if (!submissionContract.columns.id?.trim()) {
@@ -201,6 +200,7 @@ function requireCsvTableSubmissionContract(
 
 function validateTrustedChallengeExecution(
   execution: ChallengeExecutionOutput,
+  submissionContract: SubmissionContractOutput,
   ctx: z.RefinementCtx,
 ) {
   const metricError = validateOfficialScorerMetric(
@@ -230,7 +230,7 @@ function validateTrustedChallengeExecution(
       code: z.ZodIssueCode.custom,
       path: ["execution", "scorer_image"],
       message:
-        "Challenge specs must use an official Agora scorer image. Next step: choose the official table scorer template and retry.",
+        "Challenge specs must use an official Agora scorer image. Next step: choose a supported official scorer template and retry.",
     });
   }
 
@@ -244,6 +244,34 @@ function validateTrustedChallengeExecution(
       path: ["execution", "scorer_image"],
       message: bindingError,
     });
+  }
+
+  const supportedSubmissionKinds = listOfficialScorerSubmissionKinds(
+    execution.template,
+  );
+  if (!supportedSubmissionKinds.includes(submissionContract.kind as never)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["submission_contract", "kind"],
+      message: `submission_contract.kind ${submissionContract.kind} is not supported by template ${execution.template}. Next step: choose a supported submission format and retry.`,
+    });
+  }
+
+  const contractKindsValidation = validateOfficialScorerContractKindsStructured(
+    execution.template,
+    execution.evaluation_contract.kind,
+    submissionContract.kind,
+  );
+  if (!contractKindsValidation.valid) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["execution", "evaluation_contract", "kind"],
+      message: `${contractKindsValidation.error ?? "The execution and submission contract kinds are not compatible with the selected template."} Next step: choose a template-compatible evaluation/submission contract pair and retry.`,
+    });
+  }
+
+  if (execution.evaluation_contract.kind !== "csv_table") {
+    return;
   }
 
   if (!execution.evaluation_contract.columns.id?.trim()) {
@@ -267,6 +295,7 @@ function validateTrustedChallengeExecution(
 
 function validatePinnedChallengeExecution(
   execution: PinnedChallengeExecutionOutput,
+  submissionContract: SubmissionContractOutput,
   ctx: z.RefinementCtx,
 ) {
   const metricError = validateOfficialScorerMetric(
@@ -296,7 +325,7 @@ function validatePinnedChallengeExecution(
       code: z.ZodIssueCode.custom,
       path: ["execution", "scorer_image"],
       message:
-        "Challenge specs must use an official Agora scorer image. Next step: choose the official table scorer template and retry.",
+        "Challenge specs must use an official Agora scorer image. Next step: choose a supported official scorer template and retry.",
     });
   }
 
@@ -310,6 +339,34 @@ function validatePinnedChallengeExecution(
       path: ["execution", "scorer_image"],
       message: bindingError,
     });
+  }
+
+  const supportedSubmissionKinds = listOfficialScorerSubmissionKinds(
+    execution.template,
+  );
+  if (!supportedSubmissionKinds.includes(submissionContract.kind as never)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["submission_contract", "kind"],
+      message: `submission_contract.kind ${submissionContract.kind} is not supported by template ${execution.template}. Next step: choose a supported submission format and retry.`,
+    });
+  }
+
+  const contractKindsValidation = validateOfficialScorerContractKindsStructured(
+    execution.template,
+    execution.evaluation_contract.kind,
+    submissionContract.kind,
+  );
+  if (!contractKindsValidation.valid) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["execution", "evaluation_contract", "kind"],
+      message: `${contractKindsValidation.error ?? "The execution and submission contract kinds are not compatible with the selected template."} Next step: choose a template-compatible evaluation/submission contract pair and retry.`,
+    });
+  }
+
+  if (execution.evaluation_contract.kind !== "csv_table") {
+    return;
   }
 
   if (!execution.evaluation_contract.columns.id?.trim()) {
@@ -402,11 +459,15 @@ const _trustedChallengeSpecShape = z
       });
     }
 
-    const submissionContract = requireCsvTableSubmissionContract(
+    const submissionContract = validateSubmissionContractForSpec(
       value.submission_contract,
       ctx,
     );
-    validateTrustedChallengeExecution(value.execution, ctx);
+    validateTrustedChallengeExecution(
+      value.execution,
+      value.submission_contract,
+      ctx,
+    );
 
     const evaluationArtifact = value.artifacts.find(
       (artifact) => artifact.uri === value.execution.evaluation_artifact_uri,
@@ -428,7 +489,7 @@ const _trustedChallengeSpecShape = z
     }
 
     if (
-      submissionContract &&
+      submissionContract.kind === "csv_table" &&
       !submissionContract.columns.required.includes(
         submissionContract.columns.id ?? "",
       )
@@ -442,7 +503,7 @@ const _trustedChallengeSpecShape = z
     }
 
     if (
-      submissionContract &&
+      submissionContract.kind === "csv_table" &&
       !submissionContract.columns.required.includes(
         submissionContract.columns.value ?? "",
       )
@@ -494,11 +555,15 @@ const _pinnedChallengeSpecShape = z
       });
     }
 
-    const submissionContract = requireCsvTableSubmissionContract(
+    const submissionContract = validateSubmissionContractForSpec(
       value.submission_contract,
       ctx,
     );
-    validatePinnedChallengeExecution(value.execution, ctx);
+    validatePinnedChallengeExecution(
+      value.execution,
+      value.submission_contract,
+      ctx,
+    );
 
     const evaluationArtifact = value.artifacts.find(
       (artifact) =>
@@ -539,7 +604,7 @@ const _pinnedChallengeSpecShape = z
     }
 
     if (
-      submissionContract &&
+      submissionContract.kind === "csv_table" &&
       !submissionContract.columns.required.includes(
         submissionContract.columns.id ?? "",
       )
@@ -553,7 +618,7 @@ const _pinnedChallengeSpecShape = z
     }
 
     if (
-      submissionContract &&
+      submissionContract.kind === "csv_table" &&
       !submissionContract.columns.required.includes(
         submissionContract.columns.value ?? "",
       )
@@ -618,7 +683,7 @@ export interface ChallengeExecutionPlanCacheRow {
     timeout_ms: number;
   };
   evaluation_artifact_uri: string;
-  evaluation_contract: CsvTableEvaluationContractOutput;
+  evaluation_contract: EvaluationContractOutput;
   submission_contract: SubmissionContractOutput;
   submission_privacy_mode: "sealed" | "public";
   policies: ScorerRuntimePoliciesOutput;
@@ -663,7 +728,7 @@ export interface ResolvedPinnedChallengeExecution {
 export interface ResolvedChallengeRuntimeConfig {
   submissionContract?: SubmissionContractOutput;
   submissionPrivacyMode: "sealed" | "public";
-  evaluationContract?: CsvTableEvaluationContractOutput;
+  evaluationContract?: EvaluationContractOutput;
   policies?: Partial<ScorerRuntimePoliciesOutput>;
 }
 
@@ -756,14 +821,18 @@ function limitsFromPlan(
 
 function resolveTemplateMount(input: {
   template: OfficialScorerTemplateIdOutput;
+  evaluationContract: EvaluationContractOutput;
   submissionContract: SubmissionContractOutput;
 }) {
   const mount = resolveOfficialScorerMount(input.template, {
     submissionKind:
       input.submissionContract.kind === "csv_table" ||
+      input.submissionContract.kind === "json_file" ||
       input.submissionContract.kind === "opaque_file"
         ? input.submissionContract.kind
         : null,
+    evaluationContract: input.evaluationContract,
+    submissionContract: input.submissionContract,
   });
   if (!mount) {
     throw new Error(
@@ -843,6 +912,7 @@ export function buildChallengeExecutionPlanCache(
 ) {
   const mount = resolveTemplateMount({
     template: spec.execution.template,
+    evaluationContract: spec.execution.evaluation_contract,
     submissionContract: spec.submission_contract,
   });
   const limits = resolveTemplateLimits(spec.execution.template);
@@ -914,6 +984,7 @@ export function resolveChallengeExecutionFromTrustedSpec(
 ): ResolvedChallengeExecution {
   const mount = resolveTemplateMount({
     template: spec.execution.template,
+    evaluationContract: spec.execution.evaluation_contract,
     submissionContract: spec.submission_contract,
   });
   const limits = resolveTemplateLimits(spec.execution.template);
@@ -986,6 +1057,7 @@ export function resolvePinnedChallengeExecutionFromSpec(
 ): ResolvedPinnedChallengeExecution {
   const mount = resolveTemplateMount({
     template: spec.execution.template,
+    evaluationContract: spec.execution.evaluation_contract,
     submissionContract: spec.submission_contract,
   });
 
@@ -1044,11 +1116,25 @@ export function validateChallengeScoreability(
     errors.push("Challenge requires a hidden evaluation artifact.");
   }
 
-  if (!spec.execution.evaluation_contract.columns.id?.trim()) {
+  if (
+    spec.execution.evaluation_contract.kind !== spec.submission_contract.kind
+  ) {
+    errors.push(
+      "Challenge requires matching evaluation and submission contract kinds.",
+    );
+  }
+
+  if (
+    spec.execution.evaluation_contract.kind === "csv_table" &&
+    !spec.execution.evaluation_contract.columns.id?.trim()
+  ) {
     errors.push("Challenge requires an evaluation id column.");
   }
 
-  if (!spec.execution.evaluation_contract.columns.value?.trim()) {
+  if (
+    spec.execution.evaluation_contract.kind === "csv_table" &&
+    !spec.execution.evaluation_contract.columns.value?.trim()
+  ) {
     errors.push("Challenge requires an evaluation value column.");
   }
 

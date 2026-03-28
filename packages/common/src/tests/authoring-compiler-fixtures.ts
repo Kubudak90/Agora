@@ -11,6 +11,7 @@ const fixtureRoot = path.resolve(
 const expectedFixtureIds = [
   "bundle-custom-workflow",
   "opaque-json-match",
+  "structured-record-validation",
   "supported-table-metric",
 ] as const;
 
@@ -35,7 +36,7 @@ const compilerFixtureSchema = z.object({
       )
       .min(1),
     submission_contract: z.object({
-      kind: z.enum(["csv_table", "opaque_file"]),
+      kind: z.enum(["csv_table", "json_file", "opaque_file"]),
       required_columns: z.array(z.string().min(1)).optional(),
       id_column: z.string().min(1).optional(),
       value_column: z.string().min(1).optional(),

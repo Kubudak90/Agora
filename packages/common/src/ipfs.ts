@@ -13,6 +13,7 @@ const CID_V1_REGEXES = [
   /^u[A-Za-z0-9_-]{20,}$/, // base64url
   /^U[A-Za-z0-9_-]{20,}={0,2}$/, // base64urlpad
 ];
+const LOCAL_STORE_CID_REGEX = /^local-[0-9a-f]{64}$/;
 
 const KNOWN_PLACEHOLDER_CIDS = new Set(["qmtestdeploy"]);
 
@@ -29,14 +30,26 @@ export function isValidCid(value: string): boolean {
   return CID_V0_REGEX.test(cid) || CID_V1_REGEXES.some((re) => re.test(cid));
 }
 
+export function isValidLocalStoreCid(value: string): boolean {
+  return LOCAL_STORE_CID_REGEX.test(extractCid(value));
+}
+
 export function isPlaceholderCid(value: string): boolean {
   const cid = extractCid(value).toLowerCase();
   return KNOWN_PLACEHOLDER_CIDS.has(cid);
 }
 
+export function isValidStoredIpfsUri(value: string): boolean {
+  const raw = value.trim();
+  if (!raw.startsWith("ipfs://")) return false;
+  if (isPlaceholderCid(raw)) return false;
+  return isValidLocalStoreCid(raw) || isValidCid(raw);
+}
+
 export function isValidPinnedSpecCid(value: string): boolean {
   const raw = value.trim();
   if (!raw.startsWith("ipfs://")) return false;
+  if (isValidLocalStoreCid(raw)) return false;
   if (!isValidCid(raw)) return false;
   if (isPlaceholderCid(raw)) return false;
   return true;

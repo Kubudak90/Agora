@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-FIXTURE_DIR = ROOT_DIR / "challenges" / "test-data" / "prediction"
+FIXTURE_DIR = ROOT_DIR / "tests" / "fixtures" / "lifecycle" / "prediction"
 MODULE_PATH = ROOT_DIR / "containers" / "gems-tabular-scorer" / "score.py"
 
 
@@ -69,7 +69,7 @@ def run_case(
     output_dir.mkdir()
 
     if ground_truth_text is None:
-        shutil.copy(FIXTURE_DIR / "ground_truth.csv", input_dir / "ground_truth.csv")
+        shutil.copy(FIXTURE_DIR / "hidden_labels.csv", input_dir / "ground_truth.csv")
     else:
         (input_dir / "ground_truth.csv").write_text(
             ground_truth_text,
@@ -100,24 +100,22 @@ def run_case(
 
 
 sample_submission = (FIXTURE_DIR / "sample_submission.csv").read_text(encoding="utf-8")
-ground_truth = (FIXTURE_DIR / "ground_truth.csv").read_text(encoding="utf-8")
+ground_truth = (FIXTURE_DIR / "hidden_labels.csv").read_text(encoding="utf-8")
 custom_submission = sample_submission.replace("id,prediction", "sample_id,forecast")
 exit_code, payload = run_case(custom_submission, "sample_id", "forecast")
 assert exit_code == 0, f"custom column run should not crash: {exit_code}"
 assert payload["ok"] is True, payload
 assert payload["details"]["matched_rows"] == 10, payload
 
-partial_submission = (FIXTURE_DIR / "bad_submission_partial_ids.csv").read_text(
-    encoding="utf-8"
-)
+partial_submission = "\n".join(sample_submission.strip().splitlines()[:-1]) + "\n"
 exit_code, payload = run_case(partial_submission)
 assert exit_code == 0, f"partial submission should be rejected as invalid, not crash: {exit_code}"
 assert payload["ok"] is False, payload
 assert "exactly one prediction row" in payload["error"], payload
 assert payload["details"]["missing_ids"] > 0, payload
 
-duplicate_submission = (FIXTURE_DIR / "bad_submission_duplicate_ids.csv").read_text(
-    encoding="utf-8"
+duplicate_submission = (
+    sample_submission.strip() + "\n" + sample_submission.strip().splitlines()[1] + "\n"
 )
 exit_code, payload = run_case(duplicate_submission)
 assert exit_code == 0, f"duplicate submission should be rejected as invalid, not crash: {exit_code}"
@@ -125,9 +123,7 @@ assert payload["ok"] is False, payload
 assert "duplicate prediction ids" in payload["error"], payload
 assert payload["details"]["duplicate_ids"] > 0, payload
 
-nonnumeric_submission = (FIXTURE_DIR / "bad_submission_nonnumeric.csv").read_text(
-    encoding="utf-8"
-)
+nonnumeric_submission = sample_submission.replace("s4,12.3", "s4,not-a-number")
 exit_code, payload = run_case(nonnumeric_submission)
 assert exit_code == 0, f"nonnumeric submission should be rejected as invalid, not crash: {exit_code}"
 assert payload["ok"] is False, payload

@@ -28,7 +28,7 @@ type BenchmarkJson = {
       visibility: "public" | "private";
     }>;
     submission_contract: {
-      kind: "csv_table" | "opaque_file";
+      kind: "csv_table" | "json_file" | "opaque_file";
       required_columns?: string[];
       id_column?: string;
       value_column?: string;
@@ -64,10 +64,11 @@ export interface AuthoringCompilerFixtureCase {
 export interface AuthoringCompilerFixtureExecutionOverrides {
   metricOverride: string;
   evaluationArtifactIdOverride: string;
-  evaluationIdColumnOverride: string;
-  evaluationValueColumnOverride: string;
-  submissionIdColumnOverride: string;
-  submissionValueColumnOverride: string;
+  submissionKindOverride?: "csv_table" | "json_file" | "opaque_file";
+  evaluationIdColumnOverride?: string;
+  evaluationValueColumnOverride?: string;
+  submissionIdColumnOverride?: string;
+  submissionValueColumnOverride?: string;
 }
 
 function titleFromPrompt(promptText: string, benchmarkId: string) {
@@ -180,15 +181,25 @@ export function buildAuthoringCompilerFixtureExecutionOverrides(
     );
   }
 
+  const submissionContract =
+    benchmarkCase.benchmark.compile_invariants.submission_contract;
+  if (submissionContract.kind === "json_file") {
+    return {
+      metricOverride: benchmarkCase.benchmark.compile_invariants.metric,
+      evaluationArtifactIdOverride: hiddenArtifact.id,
+      submissionKindOverride: "json_file",
+    };
+  }
+
   const tableColumns = inferTableColumns({
     hiddenArtifact,
-    submissionContract:
-      benchmarkCase.benchmark.compile_invariants.submission_contract,
+    submissionContract,
   });
 
   return {
     metricOverride: benchmarkCase.benchmark.compile_invariants.metric,
     evaluationArtifactIdOverride: hiddenArtifact.id,
+    submissionKindOverride: "csv_table",
     evaluationIdColumnOverride: tableColumns.evaluationIdColumn,
     evaluationValueColumnOverride: tableColumns.evaluationValueColumn,
     submissionIdColumnOverride: tableColumns.submissionIdColumn,
@@ -205,7 +216,10 @@ function solverInstructionsForBenchmark(benchmark: BenchmarkJson) {
       : "Submit one CSV artifact matching the challenge contract.";
   }
 
-  if (submissionContract.mime === "application/json") {
+  if (
+    submissionContract.kind === "json_file" ||
+    submissionContract.mime === "application/json"
+  ) {
     return "Submit one deterministic JSON artifact.";
   }
 

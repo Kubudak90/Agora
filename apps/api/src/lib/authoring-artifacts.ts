@@ -13,6 +13,21 @@ import { pinFile, unpinCid } from "@agora/ipfs";
 const AUTHORING_ARTIFACT_FETCH_TIMEOUT_MS = 15_000;
 const AUTHORING_ARTIFACT_MAX_BYTES = SUBMISSION_LIMITS.maxUploadBytes;
 const AUTHORING_ARTIFACT_FALLBACK_NAME = "external-artifact";
+const MIME_TYPE_EXTENSION_MAP = new Map<string, string>([
+  ["text/plain", ".txt"],
+  ["application/json", ".json"],
+  ["text/json", ".json"],
+  ["text/x-python", ".py"],
+  ["application/x-python-code", ".py"],
+  ["application/x-ipynb+json", ".ipynb"],
+  ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
+  ["application/msword", ".doc"],
+  ["application/pdf", ".pdf"],
+  ["application/zip", ".zip"],
+  ["text/markdown", ".md"],
+  ["text/csv", ".csv"],
+  ["application/csv", ".csv"],
+]);
 
 function buildExternalArtifactId(sourceUrl: string) {
   return `external-${createHash("sha256").update(sourceUrl).digest("hex").slice(0, 12)}`;
@@ -53,7 +68,7 @@ function extractFileNameFromContentDisposition(headerValue: string | null) {
   return plainMatch?.groups?.name ?? null;
 }
 
-function normalizeMimeType(value: string | null | undefined) {
+export function normalizeArtifactMimeType(value: string | null | undefined) {
   const trimmed = value?.trim().toLowerCase();
   if (!trimmed) {
     return null;
@@ -63,11 +78,55 @@ function normalizeMimeType(value: string | null | undefined) {
   return type?.trim() || null;
 }
 
+function deriveFileExtensionFromName(fileName: string | null | undefined) {
+  const normalized = fileName?.trim();
+  if (!normalized) {
+    return undefined;
+  }
+  const lastDot = normalized.lastIndexOf(".");
+  if (lastDot <= 0 || lastDot === normalized.length - 1) {
+    return undefined;
+  }
+  return normalized.slice(lastDot).toLowerCase();
+}
+
+export function inferArtifactFileExtension(input: {
+  fileName?: string | null;
+  mimeType?: string | null;
+}) {
+  const fromFileName = deriveFileExtensionFromName(input.fileName);
+  if (fromFileName) {
+    return fromFileName;
+  }
+  const normalizedMimeType = normalizeArtifactMimeType(input.mimeType);
+  return normalizedMimeType
+    ? MIME_TYPE_EXTENSION_MAP.get(normalizedMimeType)
+    : undefined;
+}
+
+export function normalizeArtifactFileName(input: {
+  fileName?: string | null;
+  mimeType?: string | null;
+}) {
+  const normalizedFileName = normalizeFileName(input.fileName);
+  const inferredExtension = inferArtifactFileExtension({
+    fileName: normalizedFileName,
+    mimeType: input.mimeType,
+  });
+  if (
+    !inferredExtension ||
+    deriveFileExtensionFromName(normalizedFileName) !== undefined
+  ) {
+    return normalizedFileName;
+  }
+  return `${normalizedFileName}${inferredExtension}`;
+}
+
 function isCsvLikeArtifact(input: {
   fileName: string;
   mimeType?: string | null;
 }) {
-  const normalizedMime = normalizeMimeType(input.mimeType);
+  const normalizedMime = normalizeArtifactMimeType(input.mimeType);
   return (
     input.fileName.trim().toLowerCase().endsWith(".csv") ||
     normalizedMime === "text/csv" ||
@@ -262,10 +321,10 @@ async function fetchExternalArtifact(input: {
     });
   }
 
-  const responseMimeType = normalizeMimeType(
+  const responseMimeType = normalizeArtifactMimeType(
     response.headers.get("content-type"),
   );
-  const expectedMimeType = normalizeMimeType(input.artifact.mime_type);
+  const expectedMimeType = normalizeArtifactMimeType(input.artifact.mime_type);
   if (
     expectedMimeType &&
     responseMimeType &&
@@ -302,13 +361,15 @@ async function fetchExternalArtifact(input: {
     });
   }
 
-  const fileName = normalizeFileName(
-    input.artifact.suggested_filename ??
+  const fileName = normalizeArtifactFileName({
+    fileName:
+      input.artifact.suggested_filename ??
       extractFileNameFromContentDisposition(
         response.headers.get("content-disposition"),
       ) ??
       extractFileNameFromUrl(input.artifact.source_url),
-  );
+    mimeType: expectedMimeType ?? responseMimeType ?? undefined,
+  });
 
   return {
     bytes,

@@ -141,6 +141,7 @@ export async function scoreSubmissionAndBuildProof(
   }
   const run = await executeScoringPipeline({
     image: execution.image,
+    template: execution.template,
     evaluationBundle: execution.evaluationBundleCid
       ? { cid: execution.evaluationBundleCid }
       : undefined,

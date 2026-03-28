@@ -62,7 +62,9 @@ const AUTHORING_VALIDATION_FIELDS = [
   "domain",
   "deadline",
   "metric",
+  "submission_kind",
   "evaluation_artifact",
+  "sample_submission_artifact",
   "evaluation_id_column",
   "evaluation_value_column",
   "submission_id_column",
@@ -212,14 +214,17 @@ export const challengeIntentSchema = z.object({
       (value) => AUTHORING_REWARD_TOTAL_PATTERN.test(value),
       `reward_total must be a decimal string with at most ${CHALLENGE_LIMITS.rewardDecimals} decimal places. Next step: provide a USDC amount like "10" or "10.5" and retry.`,
     )
-    .refine((value) => {
-      const parsed = Number(value);
-      return (
-        Number.isFinite(parsed) &&
-        parsed >= CHALLENGE_LIMITS.rewardMinUsdc &&
-        parsed <= CHALLENGE_LIMITS.rewardMaxUsdc
-      );
-    }, `reward_total must be between ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMinUsdc)} and ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMaxUsdc)} USDC on the current testnet. Next step: choose an in-range amount and retry.`),
+    .refine(
+      (value) => {
+        const parsed = Number(value);
+        return (
+          Number.isFinite(parsed) &&
+          parsed >= CHALLENGE_LIMITS.rewardMinUsdc &&
+          parsed <= CHALLENGE_LIMITS.rewardMaxUsdc
+        );
+      },
+      `reward_total must be between ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMinUsdc)} and ${formatRewardLimitUsdc(CHALLENGE_LIMITS.rewardMaxUsdc)} USDC on the current testnet. Next step: choose an in-range amount and retry.`,
+    ),
   distribution: challengeRewardDistributionSchema,
   deadline: z.string().datetime({ offset: true }),
   dispute_window_hours: z
@@ -362,14 +367,28 @@ export const challengeAuthoringIrSchema = z.object({
     .nullable()
     .default(null),
   execution: z.object({
+    submission_kind: z
+      .enum(["csv_table", "json_file", "opaque_file"])
+      .nullable()
+      .default(null),
     template: z.string().trim().min(1).nullable(),
     metric: z.string().trim().min(1).nullable(),
     comparator: authoringComparatorSchema.nullable().default(null),
     evaluation_artifact_id: z.string().trim().min(1).nullable().default(null),
+    sample_submission_artifact_id: z
+      .string()
+      .trim()
+      .min(1)
+      .nullable()
+      .default(null),
     visible_artifact_ids: z
       .array(z.string().trim().min(1))
       .max(AUTHORING_MAX_ARTIFACTS)
       .default([]),
+    evaluation_contract_kind: z
+      .enum(["csv_table", "json_file", "opaque_file"])
+      .nullable()
+      .default(null),
     evaluation_columns: z
       .object({
         id: z.string().trim().min(1).nullable().default(null),

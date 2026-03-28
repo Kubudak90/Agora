@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "required": ["incident_id", "severity", "timeline", "actions_taken"],
+  "properties": {
+    "incident_id": { "type": "string" },
+    "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["timestamp", "event"],
+        "properties": {
+          "timestamp": { "type": "string" },
+          "event": { "type": "string" }
+        }
+      }
+    },
+    "actions_taken": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

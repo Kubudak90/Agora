@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { safePublicHttpsUrlSchema } from "./authoring-source.js";
 import {
   officialScorerComparatorSchema,
   officialScorerTemplateIdSchema,
 } from "../official-scorer-catalog.js";
+import { safePublicHttpsUrlSchema } from "./authoring-source.js";
 import {
-  csvTableEvaluationContractSchema,
+  evaluationContractSchema,
   scorerRuntimePoliciesSchema,
 } from "./scorer-runtime.js";
 
@@ -28,7 +28,7 @@ export const challengeExecutionSchema = z
     metric: z.string().trim().min(1),
     comparator: officialScorerComparatorSchema,
     evaluation_artifact_uri: ipfsOrHttpsUriSchema,
-    evaluation_contract: csvTableEvaluationContractSchema,
+    evaluation_contract: evaluationContractSchema,
     policies: scorerRuntimePoliciesSchema.default({
       coverage_policy: "ignore",
       duplicate_id_policy: "ignore",
@@ -37,7 +37,9 @@ export const challengeExecutionSchema = z
   })
   .strict();
 
-export type ChallengeExecutionOutput = z.output<typeof challengeExecutionSchema>;
+export type ChallengeExecutionOutput = z.output<
+  typeof challengeExecutionSchema
+>;
 
 export const pinnedChallengeExecutionSchema = z
   .object({
@@ -47,7 +49,7 @@ export const pinnedChallengeExecutionSchema = z
     metric: z.string().trim().min(1),
     comparator: officialScorerComparatorSchema,
     evaluation_artifact_id: z.string().trim().min(1),
-    evaluation_contract: csvTableEvaluationContractSchema,
+    evaluation_contract: evaluationContractSchema,
     policies: scorerRuntimePoliciesSchema.default({
       coverage_policy: "ignore",
       duplicate_id_policy: "ignore",
@@ -66,7 +68,7 @@ export function createChallengeExecution(input: {
   metric: string;
   comparator: z.input<typeof officialScorerComparatorSchema>;
   evaluationArtifactUri: string;
-  evaluationContract: z.input<typeof csvTableEvaluationContractSchema>;
+  evaluationContract: z.input<typeof evaluationContractSchema>;
   policies?: z.input<typeof scorerRuntimePoliciesSchema>;
 }): ChallengeExecutionOutput {
   return challengeExecutionSchema.parse({

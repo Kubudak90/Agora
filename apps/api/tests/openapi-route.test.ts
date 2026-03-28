@@ -12,6 +12,9 @@ test("openapi document is served from well-known path", async () => {
   const body = (await response.json()) as {
     openapi: string;
     paths: Record<string, unknown>;
+    components?: {
+      schemas?: Record<string, unknown>;
+    };
   };
 
   assert.equal(body.openapi, "3.1.0");
@@ -24,6 +27,7 @@ test("openapi document is served from well-known path", async () => {
   assert.ok("/api/agents/keys/{id}/revoke" in body.paths);
   assert.ok("/api/agents/me/notifications/webhook" in body.paths);
   assert.ok("/api/authoring/uploads" in body.paths);
+  assert.ok("/api/authoring/capabilities" in body.paths);
   assert.ok("/api/authoring/sessions" in body.paths);
   assert.ok("/api/authoring/sessions/{id}" in body.paths);
   assert.ok("/api/verify" in body.paths);
@@ -134,5 +138,75 @@ test("openapi document is served from well-known path", async () => {
   assert.ok(
     "200" in (verifyPath.post?.responses ?? {}),
     "verify should advertise the canonical success response",
+  );
+
+  const authoringExecutionInput = body.components?.schemas
+    ?.AuthoringSessionExecutionInput as {
+    properties?: Record<string, { enum?: string[] }>;
+  };
+  assert.deepEqual(authoringExecutionInput.properties?.submission_kind?.enum, [
+    "csv_table",
+    "json_file",
+    "opaque_file",
+  ]);
+  assert.ok(
+    "sample_submission_artifact_id" in
+      (authoringExecutionInput.properties ?? {}),
+  );
+
+  const authoringCapabilitiesPath = body.paths["/api/authoring/capabilities"] as {
+    get?: {
+      responses?: Record<string, unknown>;
+    };
+  };
+  assert.ok(
+    "200" in (authoringCapabilitiesPath.get?.responses ?? {}),
+    "authoring capabilities should advertise a success response",
+  );
+
+  const authoringMetricCapability = body.components?.schemas
+    ?.AuthoringMetricCapability as {
+    properties?: Record<string, unknown>;
+  };
+  assert.ok(
+    "submission_options" in (authoringMetricCapability.properties ?? {}),
+    "authoring metric capability schema should expose submission options",
+  );
+
+  const authoringSubmissionKindCapability = body.components?.schemas
+    ?.AuthoringSubmissionKindCapability as {
+    properties?: Record<string, unknown>;
+  };
+  assert.ok(
+    "guidance" in (authoringSubmissionKindCapability.properties ?? {}),
+    "authoring submission kind capabilities should expose registry guidance",
+  );
+  assert.ok(
+    "template_id" in (authoringSubmissionKindCapability.properties ?? {}),
+    "authoring submission kind capabilities should expose template ids",
+  );
+  assert.ok(
+    "evaluator_archetype" in
+      (authoringSubmissionKindCapability.properties ?? {}),
+    "authoring submission kind capabilities should expose evaluator archetypes",
+  );
+
+  const authoringSubmissionKindGuidance = body.components?.schemas
+    ?.AuthoringSubmissionKindGuidance as {
+      properties?: Record<string, unknown>;
+  };
+  assert.ok(
+    "sample_submission_required" in
+      (authoringSubmissionKindGuidance.properties ?? {}),
+    "authoring submission kind guidance should expose dry-run requirements",
+  );
+  assert.ok(
+    "use_cases" in (authoringSubmissionKindGuidance.properties ?? {}),
+    "authoring submission kind guidance should expose use cases",
+  );
+  assert.ok(
+    "follow_up_topics" in
+      (authoringSubmissionKindGuidance.properties ?? {}),
+    "authoring submission kind guidance should expose follow-up topics",
   );
 });

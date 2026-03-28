@@ -95,6 +95,7 @@ export async function oracleScore(
   });
   const run = await executeScoringPipeline({
     image: evalPlan.image,
+    template: evalPlan.template,
     evaluationBundle: { cid: evalPlan.evaluationBundleCid },
     mount: evalPlan.mount,
     submission: submissionSource,

@@ -4,6 +4,7 @@ Agora Exact-Match Scorer
 Supports deterministic exact-match scoring for:
   - csv_table submissions compared against a reference CSV
   - json_file submissions compared against a reference JSON document
+  - json_file submissions validated against a hidden structured-record rubric
   - opaque_file submissions compared byte-for-byte against a reference artifact
 
 Input:
@@ -66,6 +67,12 @@ def require_csv_submission_contract(contract: dict) -> None:
         fail_runtime("CSV submission contract must declare required columns.")
 
 
+def resolve_json_submission_mode(metric: str) -> str:
+    if metric == "validation_score":
+        return "json_record"
+    return "json_file"
+
+
 def resolve_opaque_submission_mode(contract: dict, metric: str) -> str:
     file_contract = contract.get("file")
     if not isinstance(file_contract, dict):
@@ -73,9 +80,7 @@ def resolve_opaque_submission_mode(contract: dict, metric: str) -> str:
     extension = file_contract.get("extension")
     mime = file_contract.get("mime")
     if extension == ".json" or mime == "application/json":
-        if metric == "validation_score":
-            return "json_record"
-        return "json_file"
+        return resolve_json_submission_mode(metric)
     return "opaque_file"
 
 
@@ -116,11 +121,13 @@ def load_runtime_config() -> dict:
     comparison_kind = submission_contract.get("kind")
     if comparison_kind == "csv_table":
         require_csv_submission_contract(submission_contract)
+    elif comparison_kind == "json_file":
+        comparison_kind = resolve_json_submission_mode(metric)
     elif comparison_kind == "opaque_file":
         comparison_kind = resolve_opaque_submission_mode(submission_contract, metric)
     else:
         fail_runtime(
-            "official_exact_match_v1 currently supports csv_table submissions plus opaque JSON or opaque binary files."
+            "official exact-match and structured-record scorers currently support csv_table, json_file, and opaque_file submissions."
         )
 
     return {
@@ -335,7 +342,7 @@ def parse_structured_record_rubric(document: object) -> dict[str, object]:
     )
     if checks_total == 0:
         fail_runtime(
-            "Structured record rubric must declare at least one deterministic validation rule."
+            "Structured record rubric must declare at least one deterministic validation rule using required_fields, required_sections, non_empty_array_fields, or allowed_string_values."
         )
 
     return {

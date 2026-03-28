@@ -79,10 +79,10 @@ for (const benchmarkCase of benchmarkCases) {
       );
     }
 
-    assert.equal(
-      result.compilation.execution.template,
-      "official_table_metric_v1",
-    );
+    const expectedTemplate =
+      benchmarkCase.benchmark.compile_invariants.template ??
+      "official_table_metric_v1";
+    assert.equal(result.compilation.execution.template, expectedTemplate);
     assert.equal(
       result.compilation.execution.metric,
       benchmarkCase.benchmark.compile_invariants.metric,
@@ -131,6 +131,13 @@ for (const benchmarkCase of benchmarkCases) {
         submissionContract.columns.value,
         submissionInvariant.value_column,
       );
+    }
+    if (
+      submissionContract.kind === "json_file" &&
+      submissionInvariant.kind === "json_file"
+    ) {
+      assert.equal(submissionContract.file.extension, ".json");
+      assert.equal(submissionContract.file.mime, "application/json");
     }
     if (
       submissionContract.kind === "opaque_file" &&

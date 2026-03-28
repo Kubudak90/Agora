@@ -15,6 +15,7 @@ import type { AuthoringSessionRow } from "@agora/db";
 import { Hono } from "hono";
 import { buildAuthoringIr } from "../src/lib/authoring-ir.js";
 import { encodeAuthoringSessionArtifactId } from "../src/lib/authoring-session-artifacts.js";
+import { buildAuthoringSessionPayload } from "../src/lib/authoring-session-payloads.js";
 import { createApiRequestObservabilityMiddleware } from "../src/lib/observability.js";
 import { createAuthoringSessionRoutes } from "../src/routes/authoring-sessions.js";
 import type { ApiEnv } from "../src/types.js";
@@ -228,6 +229,297 @@ function createSession(
     updated_at: overrides.updated_at ?? "2026-03-22T00:00:00.000Z",
   };
 }
+
+test("GET /capabilities returns supported metric and submission-kind requirements", async () => {
+  const router = createAuthoringSessionRoutes({
+    requireAuthoringAgentMiddleware: withPrincipal({
+      type: "agent",
+      agent_id: "agent-abc",
+    }),
+    createSupabaseClient: () => ({}) as never,
+  });
+
+  const response = await router.request("http://localhost/capabilities");
+  assert.equal(response.status, 200);
+
+  const body = (await response.json()) as {
+    data?: {
+      metrics?: Array<{
+        metric?: string;
+        submission_options?: Array<{
+          template_id?: string;
+          template_label?: string;
+          evaluator_archetype?: {
+            id?: string;
+            label?: string;
+            description?: string;
+          } | null;
+          submission_kind?: string;
+          required_fields?: string[];
+          guidance?: {
+            summary?: string;
+            evaluation_artifact_description?: string;
+            submission_description?: string;
+            dry_run_description?: string;
+            sample_submission_required?: boolean;
+            use_cases?: string[];
+            follow_up_topics?: string[];
+          };
+        }>;
+      }>;
+    };
+  };
+
+  const metrics = body.data?.metrics ?? [];
+  const rmseCapability = metrics.find((metric) => metric.metric === "rmse");
+  assert.deepEqual(rmseCapability?.submission_options, [
+    {
+      template_id: "official_table_metric_v1",
+      template_label: "Official Table Metric V1",
+      evaluator_archetype: {
+        id: "structured_table_score",
+        label: "Structured Table Score",
+        description:
+          "Score a structured table submission against deterministic rules or hidden structured evaluation data.",
+      },
+      submission_kind: "csv_table",
+      required_fields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ],
+      guidance: {
+        summary:
+          "Score a solver CSV table against a hidden evaluation table with a deterministic metric.",
+        evaluation_artifact_description:
+          "Upload the hidden evaluation CSV table that contains the reference rows and values Agora will score against.",
+        submission_description:
+          "Solvers submit a CSV table with explicit id and value columns that match the compiled contract.",
+        dry_run_description:
+          "Agora dry-runs the scorer with a synthetic CSV submission derived from the hidden evaluation table.",
+        sample_submission_required: false,
+        use_cases: [
+          "Tabular regression or classification challenges scored against hidden held-out labels.",
+          "Scientific benchmark tables where solvers submit one numeric prediction per known item id.",
+        ],
+        follow_up_topics: [
+          "Which column uniquely identifies each hidden evaluation row?",
+          "Which numeric column in the hidden table is the scoring target?",
+          "What value column should solvers submit in their CSV file?",
+        ],
+      },
+    },
+  ]);
+
+  const ndcgCapability = metrics.find((metric) => metric.metric === "ndcg");
+  assert.deepEqual(ndcgCapability?.submission_options, [
+    {
+      template_id: "official_ranking_metric_v1",
+      template_label: "Official Ranking Metric V1",
+      evaluator_archetype: {
+        id: "structured_table_score",
+        label: "Structured Table Score",
+        description:
+          "Score a structured table submission against deterministic rules or hidden structured evaluation data.",
+      },
+      submission_kind: "csv_table",
+      required_fields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ],
+      guidance: {
+        summary:
+          "Score a solver CSV ranking against a hidden benchmark ranking with a deterministic ranking metric.",
+        evaluation_artifact_description:
+          "Upload the hidden benchmark CSV table that contains each item id and its hidden relevance or reference ranking signal.",
+        submission_description:
+          "Solvers submit a CSV table with one row per known item id and a numeric ranking score column.",
+        dry_run_description:
+          "Agora dry-runs the scorer with a synthetic CSV submission derived from the hidden benchmark ranking table.",
+        sample_submission_required: false,
+        use_cases: [
+          "Ranking benchmarks where solvers prioritize molecules, genes, papers, or search results against hidden relevance labels.",
+          "Leaderboard tasks scored by NDCG against a hidden reference ranking table.",
+        ],
+        follow_up_topics: [
+          "Which column uniquely identifies each ranked item?",
+          "Which hidden numeric column contains the relevance or reference ranking signal?",
+          "What numeric score column will solvers submit for their ranking output?",
+        ],
+      },
+    },
+  ]);
+
+  const exactMatchCapability = metrics.find(
+    (metric) => metric.metric === "exact_match",
+  );
+  assert.deepEqual(exactMatchCapability?.submission_options, [
+    {
+      template_id: "official_exact_match_v1",
+      template_label: "Official Exact Match V1",
+      evaluator_archetype: {
+        id: "exact_artifact_match",
+        label: "Exact Artifact Match",
+        description:
+          "Compare a solver artifact directly against a hidden or reference artifact using deterministic matching rules.",
+      },
+      submission_kind: "csv_table",
+      required_fields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ],
+      guidance: {
+        summary:
+          "Compare a solver CSV table against a hidden reference CSV table using exact-match scoring.",
+        evaluation_artifact_description:
+          "Upload the hidden reference CSV table that the exact-match scorer will compare solver rows against.",
+        submission_description:
+          "Solvers submit a CSV table whose id and value columns match the compiled exact-match contract.",
+        dry_run_description:
+          "Agora dry-runs the scorer with a synthetic CSV submission copied from the hidden reference table.",
+        sample_submission_required: false,
+        use_cases: [
+          "Reference-table reproduction challenges where every submitted row must match a hidden benchmark exactly.",
+          "Deterministic leaderboard tasks where solvers must recover exact labels or outputs for known ids.",
+        ],
+        follow_up_topics: [
+          "Which hidden CSV column identifies each comparison row?",
+          "Which hidden CSV column contains the exact reference value?",
+          "What columns must solvers include in their submission table?",
+        ],
+      },
+    },
+    {
+      template_id: "official_exact_match_v1",
+      template_label: "Official Exact Match V1",
+      evaluator_archetype: {
+        id: "exact_artifact_match",
+        label: "Exact Artifact Match",
+        description:
+          "Compare a solver artifact directly against a hidden or reference artifact using deterministic matching rules.",
+      },
+      submission_kind: "json_file",
+      required_fields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+      ],
+      guidance: {
+        summary:
+          "Compare a solver JSON file against a hidden reference JSON artifact using exact-match scoring.",
+        evaluation_artifact_description:
+          "Upload the hidden reference JSON artifact that submissions will be compared against.",
+        submission_description:
+          "Solvers submit one JSON file that matches the compiled contract exactly.",
+        dry_run_description:
+          "Agora dry-runs the scorer with a synthetic JSON submission copied from the hidden reference artifact.",
+        sample_submission_required: false,
+        use_cases: [
+          "JSON benchmark challenges where solvers must reproduce an exact structured output artifact.",
+          "Deterministic reference-record tasks with one canonical JSON answer bundle.",
+        ],
+        follow_up_topics: [
+          "What hidden JSON artifact should Agora keep private as the exact reference?",
+          "Should solvers submit one JSON file rather than a table or opaque bundle?",
+          "Do you need exact structural matching instead of a numeric table metric?",
+        ],
+      },
+    },
+    {
+      template_id: "official_exact_match_v1",
+      template_label: "Official Exact Match V1",
+      evaluator_archetype: {
+        id: "opaque_file_judge",
+        label: "Opaque File Judge",
+        description:
+          "Validate and score an opaque solver artifact through a deterministic custom evaluator contract.",
+      },
+      submission_kind: "opaque_file",
+      required_fields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+        "sample_submission_artifact_id",
+      ],
+      guidance: {
+        summary:
+          "Compare a solver file against a hidden evaluation artifact using the official exact-match scorer.",
+        evaluation_artifact_description:
+          "Upload the hidden evaluation artifact the scorer will use as the private comparison target.",
+        submission_description:
+          "Solvers submit one opaque file whose extension and MIME type must match the compiled contract.",
+        dry_run_description:
+          "Agora dry-runs the scorer with the hidden evaluation artifact plus a poster-supplied sample submission file before publish.",
+        sample_submission_required: true,
+        use_cases: [
+          "Opaque artifact comparison challenges where solvers submit one file such as .txt, .py, .zip, or domain-specific data.",
+          "Private benchmark artifacts that need exact deterministic comparison without exposing the hidden evaluation file.",
+        ],
+        follow_up_topics: [
+          "Which hidden file should Agora keep private as the evaluation artifact?",
+          "Which sample submission file proves the scorer, mount, and file format work before publish?",
+          "What extension and MIME type should solver submissions use?",
+        ],
+      },
+    },
+  ]);
+
+  const structuredRecordCapability = metrics.find(
+    (metric) => metric.metric === "validation_score",
+  );
+  assert.deepEqual(structuredRecordCapability?.submission_options, [
+    {
+      template_id: "official_structured_record_v1",
+      template_label: "Official Structured Record V1",
+      evaluator_archetype: {
+        id: "structured_record_score",
+        label: "Structured Record Score",
+        description:
+          "Score a structured record file such as JSON against a deterministic validation or scoring contract.",
+      },
+      submission_kind: "json_file",
+      required_fields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+      ],
+      guidance: {
+        summary:
+          "Validate a structured JSON submission against a deterministic JSON scoring contract.",
+        evaluation_artifact_description:
+          "Upload the hidden JSON rubric or validation contract that the scorer uses to evaluate required fields and allowed values.",
+        submission_description:
+          "Solvers submit one structured JSON artifact that the scorer validates deterministically against the hidden rubric.",
+        dry_run_description:
+          "Agora dry-runs the scorer with a JSON artifact derived from the hidden validation rubric to prove the scorer and contract execute deterministically.",
+        sample_submission_required: false,
+        use_cases: [
+          "Structured JSON validation tasks with a deterministic rubric over required fields, arrays, and allowed values.",
+          "Report or record review challenges where solvers submit one JSON object and the hidden rubric assigns a normalized validation score.",
+        ],
+        follow_up_topics: [
+          "What hidden JSON rubric or validation contract defines a valid submission?",
+          "Which required JSON fields and allowed values determine the validation score?",
+          "Should solvers submit one structured JSON artifact?",
+        ],
+      },
+    },
+  ]);
+});
 
 test("POST /sessions creates a new awaiting-input session", async () => {
   let storedSession: AuthoringSessionRow | null = null;
@@ -644,6 +936,141 @@ test("POST /sessions returns invalid_request for malformed artifact refs", async
   const payload = await response.json();
   assert.equal(payload.error.code, "invalid_request");
   assert.match(payload.error.message, /artifact reference is invalid/i);
+});
+
+test("POST /sessions records sanitized ingress telemetry for unknown request keys", async () => {
+  const recordedEvents: Array<Record<string, unknown>> = [];
+  const router = createAuthoringSessionRoutes({
+    requireAuthoringAgentMiddleware: withPrincipal({
+      type: "agent",
+      agent_id: "agent-abc",
+    }),
+    requireWriteQuotaImpl: allowQuota(),
+    createSupabaseClient: () => ({}) as never,
+    createAuthoringEvents: async (_db, events) => {
+      recordedEvents.push(...(events as Array<Record<string, unknown>>));
+      return [] as never;
+    },
+  });
+
+  const response = await router.request("http://localhost/sessions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      execution: {
+        metric: "exact_match",
+        submission_contract: {
+          kind: "json_file",
+        },
+      },
+    }),
+  });
+
+  assert.equal(response.status, 400);
+  const payload = await response.json();
+  assert.equal(payload.error.code, "invalid_request");
+  assert.equal(recordedEvents.length, 1);
+  const ingress = (
+    recordedEvents[0]?.payload as
+      | {
+          ingress?: {
+            top_level_keys?: string[];
+            unknown_keys?: string[];
+            primary_issue?: {
+              code?: string;
+              path?: string[];
+            };
+          };
+        }
+      | undefined
+  )?.ingress;
+  assert.deepEqual(ingress?.top_level_keys, ["execution"]);
+  assert.deepEqual(ingress?.unknown_keys, ["submission_contract"]);
+  assert.equal(ingress?.primary_issue?.code, "unrecognized_keys");
+  assert.deepEqual(ingress?.primary_issue?.path, ["execution"]);
+});
+
+test("PATCH /sessions returns service_unavailable for unsupported stored submission kinds", async () => {
+  const recordedEvents: Array<Record<string, unknown>> = [];
+  const storedSession = createSession({
+    created_by_agent_id: "agent-abc",
+    publish_wallet_address: null,
+    authoring_ir_json: {
+      ...createSession().authoring_ir_json,
+      execution: {
+        ...createSession().authoring_ir_json.execution,
+        submission_kind: "zip_bundle" as never,
+      },
+    },
+  });
+
+  const router = createAuthoringSessionRoutes({
+    requireAuthoringAgentMiddleware: withPrincipal({
+      type: "agent",
+      agent_id: "agent-abc",
+    }),
+    requireWriteQuotaImpl: allowQuota(),
+    createSupabaseClient: () => ({}) as never,
+    createAuthoringEvents: async (_db, events) => {
+      recordedEvents.push(...(events as Array<Record<string, unknown>>));
+      return [] as never;
+    },
+    getAuthoringSessionById: async () => storedSession,
+  });
+
+  const response = await router.request(
+    "http://localhost/sessions/session-123",
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        intent: {
+          title: "Updated title",
+        },
+      }),
+    },
+  );
+
+  assert.equal(response.status, 503);
+  const payload = await response.json();
+  assert.equal(payload.error.code, "service_unavailable");
+  assert.match(payload.error.message, /unsupported stored submission kind/i);
+  assert.equal(recordedEvents.length, 1);
+  assert.equal(recordedEvents[0]?.code, "service_unavailable");
+  const recordedError = (
+    recordedEvents[0]?.payload as
+      | {
+          error?: {
+            details?: {
+              source?: string;
+            };
+          };
+        }
+      | undefined
+  )?.error;
+  assert.equal(recordedError?.details?.source, "authoring_ir");
+});
+
+test("buildAuthoringSessionPayload throws when compiled CSV contracts omit id/value columns", () => {
+  const brokenCompilation = createCompilation();
+  brokenCompilation.submission_contract = {
+    ...brokenCompilation.submission_contract,
+    columns: {
+      ...brokenCompilation.submission_contract.columns,
+      id: undefined as never,
+    },
+  };
+
+  assert.throws(
+    () =>
+      buildAuthoringSessionPayload(
+        createSession({
+          state: "ready",
+          compilation_json: brokenCompilation as never,
+        }),
+      ),
+    /Compiled CSV submission contracts must include explicit id and value columns/,
+  );
 });
 
 test("GET /sessions/:id hides sessions owned by another principal", async () => {

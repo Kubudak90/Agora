@@ -93,9 +93,9 @@ function buildRegressionDryRunDependencies() {
 }
 
 function buildRankingDryRunDependencies() {
-  const scorerImage = resolveOfficialScorerImage("official_table_metric_v1");
+  const scorerImage = resolveOfficialScorerImage("official_ranking_metric_v1");
   if (!scorerImage) {
-    throw new Error("expected official table scorer image");
+    throw new Error("expected official ranking scorer image");
   }
   return {
     resolvePinnedOfficialScorerImageImpl: () => scorerImage,
@@ -107,10 +107,10 @@ function buildRankingDryRunDependencies() {
         score: 0.97,
         details: {
           selected_metric_value: 0.97,
-          selected_metric: "spearman",
+          selected_metric: "ndcg",
         },
         containerImageDigest:
-          "ghcr.io/andymolecule/gems-tabular-scorer@sha256:5678",
+          "ghcr.io/andymolecule/gems-ranking-scorer@sha256:5678",
         log: "",
         outputPath: "/tmp/output/score.json",
       },
@@ -122,6 +122,155 @@ function buildRankingDryRunDependencies() {
       inputPaths: [],
       cleanup: async () => undefined,
     }),
+  };
+}
+
+function buildJsonDryRunDependencies() {
+  const scorerImage = resolveOfficialScorerImage("official_exact_match_v1");
+  if (!scorerImage) {
+    throw new Error("expected official exact-match scorer image");
+  }
+  return {
+    resolvePinnedOfficialScorerImageImpl: () => scorerImage,
+    getTextImpl: async (_uri: string) =>
+      JSON.stringify([
+        { sample_id: "row-1", label: "active" },
+        { sample_id: "row-2", label: "inactive" },
+      ]),
+    executeScoringPipelineImpl: async (_input: unknown) => ({
+      result: {
+        ok: true,
+        score: 1,
+        details: {
+          selected_metric_value: 1,
+          selected_metric: "exact_match",
+        },
+        containerImageDigest:
+          "ghcr.io/andymolecule/gems-match-scorer@sha256:9999",
+        log: "",
+        outputPath: "/tmp/output/score.json",
+      },
+      workspaceRoot: "/tmp/workspace",
+      inputDir: "/tmp/workspace/input",
+      evaluationBundlePath: "/tmp/workspace/input/ground_truth.json",
+      submissionPath: "/tmp/workspace/input/submission.json",
+      runtimeConfigPath: "/tmp/workspace/input/agora-runtime.json",
+      inputPaths: [],
+      cleanup: async () => undefined,
+    }),
+  };
+}
+
+function buildStructuredRecordDryRunDependencies() {
+  const scorerImage = resolveOfficialScorerImage(
+    "official_structured_record_v1",
+  );
+  if (!scorerImage) {
+    throw new Error("expected official structured-record scorer image");
+  }
+  return {
+    resolvePinnedOfficialScorerImageImpl: () => scorerImage,
+    getTextImpl: async (_uri: string) =>
+      JSON.stringify({
+        required_fields: [
+          "incident_id",
+          "severity",
+          "timeline",
+          "actions_taken",
+        ],
+        non_empty_array_fields: ["timeline", "actions_taken"],
+        allowed_string_values: {
+          severity: ["low", "medium", "high"],
+        },
+      }),
+    executeScoringPipelineImpl: async (input: unknown) => {
+      const pipelineInput = input as {
+        submission: {
+          content?: string;
+        };
+        mount: {
+          evaluationBundleName?: string;
+          submissionFileName: string;
+        };
+      };
+      assert.equal(pipelineInput.mount.evaluationBundleName, "ground_truth.json");
+      assert.equal(pipelineInput.mount.submissionFileName, "submission.json");
+      assert.deepEqual(JSON.parse(pipelineInput.submission.content ?? "{}"), {
+        incident_id: "sample_incident_id",
+        severity: "low",
+        timeline: ["sample_timeline"],
+        actions_taken: ["sample_actions_taken"],
+      });
+      return {
+        result: {
+          ok: true,
+          score: 1,
+          details: {
+            selected_metric_value: 1,
+            selected_metric: "validation_score",
+          },
+          containerImageDigest:
+            "ghcr.io/andymolecule/gems-match-scorer@sha256:2222",
+          log: "",
+          outputPath: "/tmp/output/score.json",
+        },
+        workspaceRoot: "/tmp/workspace",
+        inputDir: "/tmp/workspace/input",
+        evaluationBundlePath: "/tmp/workspace/input/ground_truth.json",
+        submissionPath: "/tmp/workspace/input/submission.json",
+        runtimeConfigPath: "/tmp/workspace/input/agora-runtime.json",
+        inputPaths: [],
+        cleanup: async () => undefined,
+      };
+    },
+  };
+}
+
+function buildOpaqueDryRunDependencies() {
+  const scorerImage = resolveOfficialScorerImage("official_exact_match_v1");
+  if (!scorerImage) {
+    throw new Error("expected official exact-match scorer image");
+  }
+  return {
+    resolvePinnedOfficialScorerImageImpl: () => scorerImage,
+    getTextImpl: async (_uri: string) => {
+      throw new Error("opaque dry-run should not fetch evaluation text");
+    },
+    executeScoringPipelineImpl: async (input: unknown) => {
+      const pipelineInput = input as {
+        mount: {
+          evaluationBundleName?: string;
+          submissionFileName: string;
+        };
+        submission: {
+          cid?: string;
+        };
+      };
+      assert.equal(pipelineInput.mount.evaluationBundleName, "ground_truth.txt");
+      assert.equal(pipelineInput.mount.submissionFileName, "submission.py");
+      assert.equal(pipelineInput.submission.cid, "ipfs://bafysamplepy");
+      return {
+        result: {
+          ok: true,
+          score: 1,
+          details: {
+            selected_metric_value: 1,
+            selected_metric: "exact_match",
+          },
+          containerImageDigest:
+            "ghcr.io/andymolecule/gems-match-scorer@sha256:4242",
+          log: "",
+          outputPath: "/tmp/output/score.json",
+        },
+        workspaceRoot: "/tmp/workspace",
+        inputDir: "/tmp/workspace/input",
+        evaluationBundlePath: "/tmp/workspace/input/ground_truth.txt",
+        submissionPath: "/tmp/workspace/input/submission.py",
+        runtimeConfigPath: "/tmp/workspace/input/agora-runtime.json",
+        inputPaths: [],
+        cleanup: async () => undefined,
+      };
+    },
   };
 }
 
@@ -187,11 +336,11 @@ test("authoring compiler deterministically compiles a benchmark-style ranking ch
         title: "MDM2 benchmark ranking challenge",
         description:
           "Rank candidate peptides against the hidden benchmark reference ranking.",
-        payout_condition: "Highest Spearman correlation wins.",
+        payout_condition: "Highest NDCG wins.",
         domain: "drug_discovery",
       },
       uploadedArtifacts: benchmarkArtifacts,
-      metricOverride: "spearman",
+      metricOverride: "ndcg",
       evaluationArtifactIdOverride: "reference",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",
@@ -201,7 +350,8 @@ test("authoring compiler deterministically compiles a benchmark-style ranking ch
     buildRankingDryRunDependencies(),
   );
 
-  assert.equal(result.execution.metric, "spearman");
+  assert.equal(result.execution.template, "official_ranking_metric_v1");
+  assert.equal(result.execution.metric, "ndcg");
   assert.equal(result.execution.comparator, "maximize");
   assert.equal(result.execution.evaluation_contract.columns.id, "peptide_id");
   assert.equal(
@@ -209,6 +359,367 @@ test("authoring compiler deterministically compiles a benchmark-style ranking ch
     "reference_rank",
   );
   assert.equal(result.submission_contract.columns.value, "predicted_score");
+  assert.equal(result.challenge_type, "custom");
+});
+
+test("authoring compiler prioritizes a strong ranking-lane metric hint when the metric is missing", async () => {
+  const result = await compileAuthoringSessionOutcome(
+    {
+      intent: {
+        ...baseIntent,
+        title: "MDM2 benchmark ranking challenge",
+        description:
+          "Rank candidate peptides against the hidden benchmark reference ranking.",
+        payout_condition: "Highest ranking quality wins.",
+        domain: "drug_discovery",
+      },
+      uploadedArtifacts: benchmarkArtifacts,
+    },
+    {},
+  );
+
+  assert.equal(result.state, "awaiting_input");
+  assert.equal(result.validation.missing_fields[0]?.field, "metric");
+  assert.equal(result.validation.missing_fields[0]?.candidate_values?.[0], "ndcg");
+  assert.match(
+    result.validation.missing_fields[0]?.message ?? "",
+    /ndcg with csv_table looks like the closest supported official scorer lane/i,
+  );
+});
+
+test("authoring compiler deterministically compiles a json exact-match challenge", async () => {
+  const result = await compileAuthoringSession(
+    {
+      intent: {
+        ...baseIntent,
+        title: "JSON exact match benchmark",
+        description: "Match predictions against a hidden JSON evaluation set.",
+        payout_condition: "Highest exact match wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "reference-json",
+          uri: "ipfs://bafyreferencejson",
+          file_name: "hidden_reference.json",
+          mime_type: "application/json",
+        },
+      ],
+      metricOverride: "exact_match",
+      evaluationArtifactIdOverride: "reference-json",
+    },
+    buildJsonDryRunDependencies(),
+  );
+
+  assert.equal(result.execution.template, "official_exact_match_v1");
+  assert.equal(result.execution.metric, "exact_match");
+  assert.equal(result.execution.evaluation_contract.kind, "json_file");
+  assert.equal(result.submission_contract.kind, "json_file");
+  assert.equal(result.challenge_type, "custom");
+  assert.equal(result.challenge_spec.type, "custom");
+  assert.equal(result.dry_run.status, "validated");
+});
+
+test("authoring compiler deterministically compiles a structured-record validation challenge", async () => {
+  const result = await compileAuthoringSession(
+    {
+      intent: {
+        ...baseIntent,
+        title: "Incident report validation challenge",
+        description:
+          "Validate structured JSON incident reports against a hidden scoring rubric.",
+        payout_condition: "Highest validation score wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "report-schema",
+          uri: "ipfs://bafyreportschema",
+          file_name: "incident_report_schema.json",
+          mime_type: "application/json",
+        },
+        {
+          id: "validation-rubric",
+          uri: "ipfs://bafyrubric",
+          file_name: "incident_report_rubric.json",
+          mime_type: "application/json",
+        },
+      ],
+      metricOverride: "validation_score",
+      submissionKindOverride: "json_file",
+      evaluationArtifactIdOverride: "validation-rubric",
+    },
+    buildStructuredRecordDryRunDependencies(),
+  );
+
+  assert.equal(result.execution.template, "official_structured_record_v1");
+  assert.equal(result.execution.metric, "validation_score");
+  assert.equal(result.execution.evaluation_contract.kind, "json_file");
+  assert.equal(result.submission_contract.kind, "json_file");
+  assert.equal(result.challenge_type, "custom");
+  assert.equal(result.challenge_spec.type, "custom");
+  assert.equal(result.dry_run.status, "validated");
+  assert.match(
+    result.dry_run.summary ?? "",
+    /structured JSON sample submission derived from the hidden validation rubric/i,
+  );
+});
+
+test("authoring compiler prioritizes a strong structured-record metric hint when the metric is missing", async () => {
+  const result = await compileAuthoringSessionOutcome(
+    {
+      intent: {
+        ...baseIntent,
+        title: "Incident report validation challenge",
+        description:
+          "Score one structured JSON incident report against a hidden rubric with required fields and allowed values.",
+        payout_condition: "Highest validation score wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "report-schema",
+          uri: "ipfs://bafyreportschema",
+          file_name: "incident_report_schema.json",
+          mime_type: "application/json",
+        },
+        {
+          id: "validation-rubric",
+          uri: "ipfs://bafyrubric",
+          file_name: "incident_report_rubric.json",
+          mime_type: "application/json",
+        },
+      ],
+    },
+    {},
+  );
+
+  assert.equal(result.state, "awaiting_input");
+  assert.equal(result.validation.missing_fields[0]?.field, "metric");
+  assert.equal(
+    result.validation.missing_fields[0]?.candidate_values?.[0],
+    "validation_score",
+  );
+  assert.match(
+    result.validation.missing_fields[0]?.message ?? "",
+    /validation_score with json_file looks like the closest supported official scorer lane/i,
+  );
+  assert.match(
+    result.validation.missing_fields[0]?.message ?? "",
+    /follow-up topics: what hidden json rubric or validation contract defines a valid submission/i,
+  );
+});
+
+test("authoring compiler surfaces malformed structured-record rubrics with expected-key guidance", async () => {
+  const result = await compileAuthoringSessionOutcome(
+    {
+      intent: {
+        ...baseIntent,
+        title: "Incident report validation challenge",
+        description:
+          "Validate one structured JSON incident report against a hidden rubric.",
+        payout_condition: "Highest validation score wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "validation-rubric",
+          uri: "ipfs://bafyrubric",
+          file_name: "incident_report_rubric.json",
+          mime_type: "application/json",
+        },
+      ],
+      metricOverride: "validation_score",
+      submissionKindOverride: "json_file",
+      evaluationArtifactIdOverride: "validation-rubric",
+    },
+    {
+      resolvePinnedOfficialScorerImageImpl: () => {
+        const scorerImage = resolveOfficialScorerImage(
+          "official_structured_record_v1",
+        );
+        if (!scorerImage) {
+          throw new Error("expected official structured-record scorer image");
+        }
+        return scorerImage;
+      },
+      getTextImpl: async () =>
+        JSON.stringify({
+          required_feilds: ["incident_id"],
+        }),
+      executeScoringPipelineImpl: async () => {
+        throw new Error("malformed rubric should fail before pipeline execution");
+      },
+    },
+  );
+
+  assert.equal(result.state, "awaiting_input");
+  assert.equal(
+    result.validation.dry_run_failure?.code,
+    "AUTHORING_DRY_RUN_EVALUATION_FORMAT_UNSUPPORTED",
+  );
+  assert.match(
+    result.validation.dry_run_failure?.message ?? "",
+    /unsupported keys: required_feilds/i,
+  );
+  assert.match(
+    result.validation.dry_run_failure?.message ?? "",
+    /expected rubric keys: required_fields, required_sections, non_empty_array_fields, allowed_string_values/i,
+  );
+});
+
+test("authoring compiler deterministically compiles an opaque-file exact-match challenge with a sample submission", async () => {
+  const result = await compileAuthoringSession(
+    {
+      intent: {
+        ...baseIntent,
+        title: "Opaque exact match benchmark",
+        description: "Score a private text artifact against a hidden text file.",
+        payout_condition: "Highest exact match wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "reference-text",
+          uri: "ipfs://bafyreferencetxt",
+          file_name: "hidden_reference",
+          mime_type: "text/plain",
+        },
+        {
+          id: "sample-script",
+          uri: "ipfs://bafysamplepy",
+          file_name: "sample_submission",
+          mime_type: "text/x-python",
+        },
+      ],
+      metricOverride: "exact_match",
+      evaluationArtifactIdOverride: "reference-text",
+      sampleSubmissionArtifactIdOverride: "sample-script",
+    },
+    buildOpaqueDryRunDependencies(),
+  );
+
+  assert.equal(result.execution.template, "official_exact_match_v1");
+  assert.equal(result.execution.evaluation_contract.kind, "opaque_file");
+  assert.equal(result.execution.evaluation_contract.file.extension, ".txt");
+  assert.equal(result.submission_contract.kind, "opaque_file");
+  assert.equal(result.submission_contract.file.extension, ".py");
+  assert.equal(result.challenge_type, "custom");
+  assert.equal(result.challenge_spec.artifacts.length, 1);
+  assert.equal(result.challenge_spec.artifacts[0]?.artifact_id, "reference-text");
+  assert.equal(result.dry_run.status, "validated");
+});
+
+test("authoring artifact resolution rejects opaque sample artifacts when Agora cannot infer a concrete file type", () => {
+  assert.throws(
+    () =>
+      resolveAuthoringArtifacts({
+        uploadedArtifacts: [
+          {
+            id: "reference-text",
+            uri: "ipfs://bafyreferencetxt",
+            file_name: "hidden_reference",
+            mime_type: "text/plain",
+          },
+          {
+            id: "sample-blob",
+            uri: "ipfs://bafysampleblob",
+            file_name: "sample_submission",
+            mime_type: "application/octet-stream",
+          },
+        ],
+        evaluationArtifactId: "reference-text",
+        sampleSubmissionArtifactId: "sample-blob",
+        submissionKind: "opaque_file",
+        metric: "exact_match",
+        comparator: "maximize",
+        template: "official_exact_match_v1",
+        scorerImage:
+          resolveOfficialScorerImage("official_exact_match_v1") ?? "",
+      }),
+    /could not determine the sample submission file type/i,
+  );
+});
+
+test("authoring compiler returns structured validation for unsupported metric and submission_kind pairs", async () => {
+  const result = await compileAuthoringSessionOutcome(
+    {
+      intent: {
+        ...baseIntent,
+        title: "JSON regression benchmark",
+        description: "Score a JSON submission against a hidden regression set.",
+        payout_condition: "Lowest RMSE wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "reference-json",
+          uri: "ipfs://bafyreferencejson",
+          file_name: "hidden_reference.json",
+          mime_type: "application/json",
+        },
+      ],
+      metricOverride: "rmse",
+      submissionKindOverride: "json_file",
+      evaluationArtifactIdOverride: "reference-json",
+    },
+    buildJsonDryRunDependencies(),
+  );
+
+  assert.equal(result.state, "awaiting_input");
+  assert.deepEqual(result.validation.missing_fields, []);
+  assert.equal(result.validation.invalid_fields[0]?.field, "submission_kind");
+  assert.equal(
+    result.validation.invalid_fields[0]?.code,
+    "AUTHORING_INPUT_REQUIRED",
+  );
+  assert.match(
+    result.validation.invalid_fields[0]?.message ?? "",
+    /does not support submission kind json_file/i,
+  );
+  assert.deepEqual(result.validation.invalid_fields[0]?.candidate_values, [
+    "csv_table",
+  ]);
+});
+
+test("authoring compiler requires a sample submission artifact for opaque-file challenges", async () => {
+  const result = await compileAuthoringSessionOutcome(
+    {
+      intent: {
+        ...baseIntent,
+        title: "Opaque exact match benchmark",
+        description: "Score a private text artifact against a hidden text file.",
+        payout_condition: "Highest exact match wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "reference-text",
+          uri: "ipfs://bafyreferencetxt",
+          file_name: "hidden_reference.txt",
+          mime_type: "text/plain",
+        },
+      ],
+      metricOverride: "exact_match",
+      submissionKindOverride: "opaque_file",
+      evaluationArtifactIdOverride: "reference-text",
+    },
+    buildOpaqueDryRunDependencies(),
+  );
+
+  assert.equal(result.state, "awaiting_input");
+  assert.deepEqual(
+    result.validation.missing_fields.map((issue) => issue.field),
+    ["sample_submission_artifact"],
+  );
+  assert.match(
+    result.validation.missing_fields[0]?.message ?? "",
+    /poster-supplied sample submission file before publish/i,
+  );
+  assert.equal(
+    result.authoringIr.execution.sample_submission_artifact_id,
+    null,
+  );
 });
 
 test("authoring compiler returns structured missing-field validation when execution fields are incomplete", async () => {
@@ -219,11 +730,11 @@ test("authoring compiler returns structured missing-field validation when execut
         title: "Structured MDM2 benchmark",
         description:
           "Rank candidate peptides against the hidden benchmark reference ranking.",
-        payout_condition: "Highest Spearman correlation wins.",
+        payout_condition: "Highest NDCG wins.",
         domain: "drug_discovery",
       },
       uploadedArtifacts: benchmarkArtifacts,
-      metricOverride: "spearman",
+      metricOverride: "ndcg",
     },
     {},
   );
@@ -288,11 +799,11 @@ test("authoring compiler surfaces dry-run failures as validation.dry_run_failure
         title: "MDM2 benchmark ranking challenge",
         description:
           "Rank candidate peptides against the hidden benchmark reference ranking.",
-        payout_condition: "Highest Spearman correlation wins.",
+        payout_condition: "Highest NDCG wins.",
         domain: "drug_discovery",
       },
       uploadedArtifacts: benchmarkArtifacts,
-      metricOverride: "spearman",
+      metricOverride: "ndcg",
       evaluationArtifactIdOverride: "reference",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",
@@ -302,10 +813,10 @@ test("authoring compiler surfaces dry-run failures as validation.dry_run_failure
     {
       resolvePinnedOfficialScorerImageImpl: () => {
         const scorerImage = resolveOfficialScorerImage(
-          "official_table_metric_v1",
+          "official_ranking_metric_v1",
         );
         if (!scorerImage) {
-          throw new Error("expected official table scorer image");
+          throw new Error("expected official ranking scorer image");
         }
         return scorerImage;
       },
@@ -317,7 +828,7 @@ test("authoring compiler surfaces dry-run failures as validation.dry_run_failure
           error:
             "Expected predicted_score column but submission.csv did not contain it.",
           containerImageDigest:
-            "ghcr.io/andymolecule/gems-tabular-scorer@sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "ghcr.io/andymolecule/gems-ranking-scorer@sha256:3333333333333333333333333333333333333333333333333333333333333333",
           log: "",
           outputPath: "/tmp/output/score.json",
         },
@@ -384,11 +895,11 @@ test("authoring compiler returns artifact candidates when a stale evaluation art
         ...baseIntent,
         title: "Benchmark ranking challenge",
         description: "Rank candidates against a hidden reference.",
-        payout_condition: "Highest Spearman wins.",
+        payout_condition: "Highest NDCG wins.",
         domain: "drug_discovery",
       },
       uploadedArtifacts: benchmarkArtifacts,
-      metricOverride: "spearman",
+      metricOverride: "ndcg",
       evaluationArtifactIdOverride: "stale-artifact-id",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",
@@ -421,11 +932,11 @@ test("authoring compiler classifies missing scorer registry entries as platform 
         ...baseIntent,
         title: "Benchmark ranking challenge",
         description: "Rank candidates against a hidden reference.",
-        payout_condition: "Highest Spearman wins.",
+        payout_condition: "Highest NDCG wins.",
         domain: "drug_discovery",
       },
       uploadedArtifacts: benchmarkArtifacts,
-      metricOverride: "spearman",
+      metricOverride: "ndcg",
       evaluationArtifactIdOverride: "reference",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",
@@ -463,23 +974,30 @@ test("authoring artifact resolution builds the explicit table execution contract
   const resolved = resolveAuthoringArtifacts({
     uploadedArtifacts: benchmarkArtifacts,
     evaluationArtifactId: "reference",
+    submissionKind: "csv_table",
     evaluationIdColumn: "peptide_id",
     evaluationValueColumn: "reference_rank",
     submissionIdColumn: "peptide_id",
     submissionValueColumn: "predicted_score",
-    metric: "spearman",
+    metric: "ndcg",
     comparator: "maximize",
-    template: "official_table_metric_v1",
-    scorerImage: "ghcr.io/andymolecule/gems-tabular-scorer:v1@sha256:test",
+    template: "official_ranking_metric_v1",
+    scorerImage: "ghcr.io/andymolecule/gems-ranking-scorer:v1@sha256:test",
   });
 
   assert.equal(resolved.resolvedArtifacts[0]?.role, "supporting_context");
   assert.equal(resolved.resolvedArtifacts[1]?.role, "hidden_evaluation");
   assert.equal(resolved.resolvedArtifacts[1]?.visibility, "private");
+  if (resolved.execution.evaluation_contract.kind !== "csv_table") {
+    throw new Error("expected csv_table evaluation contract");
+  }
   assert.equal(resolved.execution.evaluation_contract.columns.id, "peptide_id");
   assert.equal(
     resolved.execution.evaluation_contract.columns.value,
     "reference_rank",
   );
+  if (resolved.submissionContract.kind !== "csv_table") {
+    throw new Error("expected csv_table submission contract");
+  }
   assert.equal(resolved.submissionContract.columns.value, "predicted_score");
 });

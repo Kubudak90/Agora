@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { resetConfigCache } from "@agora/common";
+
+const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "agora-ipfs-fetch-"));
 
 const originalEnv = { ...process.env };
 const originalFetch = globalThis.fetch;
@@ -60,9 +66,30 @@ try {
     );
     assert.equal(calls, 2, "timeout should retry up to max attempts");
   }
+
+  {
+    process.env.AGORA_IPFS_LOCAL_DIR = path.join(tempDir, "local-store");
+    resetConfigCache();
+    const cid = "ipfs://local-smoke";
+    const objectDir = path.join(
+      process.env.AGORA_IPFS_LOCAL_DIR,
+      "objects",
+      "local-smoke",
+    );
+    await fs.mkdir(objectDir, { recursive: true });
+    await fs.writeFile(path.join(objectDir, "content.bin"), "local-ok", "utf8");
+    globalThis.fetch = (async () => {
+      throw new Error("local IPFS mode should not call fetch");
+    }) as typeof fetch;
+
+    const text = await getText(cid);
+    assert.equal(text, "local-ok");
+  }
 } finally {
   process.env = originalEnv;
   globalThis.fetch = originalFetch;
+  resetConfigCache();
+  await fs.rm(tempDir, { recursive: true, force: true });
 }
 
 console.log("fetch resilience tests passed");

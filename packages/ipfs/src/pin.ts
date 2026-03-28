@@ -1,6 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { loadIpfsConfig } from "@agora/common";
+import {
+  hasLocalIpfsStore,
+  pinBytesToLocalStore,
+  unpinLocalCid,
+} from "./local-store.js";
 
 const PINATA_UPLOAD_URL = "https://uploads.pinata.cloud/v3/files";
 const PINATA_PUBLIC_FILES_URL = "https://api.pinata.cloud/v3/files/public";
@@ -222,6 +227,9 @@ export async function pinJSON<T extends Record<string, unknown>>(
 ): Promise<string> {
   try {
     const json = JSON.stringify(payload, null, 2);
+    if (hasLocalIpfsStore()) {
+      return await pinBytesToLocalStore(new TextEncoder().encode(json));
+    }
     const file = new File([json], `${name}.json`, {
       type: "application/json",
     });
@@ -236,8 +244,12 @@ export async function pinFile(
   name?: string,
 ): Promise<string> {
   try {
+    const bytes = await fs.readFile(filePath);
+    if (hasLocalIpfsStore()) {
+      return await pinBytesToLocalStore(bytes);
+    }
     const safeName = name ?? path.basename(filePath);
-    const file = new File([await fs.readFile(filePath)], safeName);
+    const file = new File([bytes], safeName);
     return await uploadPublicFile(file, safeName);
   } catch (error) {
     throw normalizeIpfsError(error);
@@ -246,6 +258,9 @@ export async function pinFile(
 
 export async function unpinCid(cid: string): Promise<void> {
   try {
+    if (await unpinLocalCid(cid)) {
+      return;
+    }
     const hash = cid.replace("ipfs://", "");
     const files = await listPublicFilesByCid(hash);
     await Promise.all(

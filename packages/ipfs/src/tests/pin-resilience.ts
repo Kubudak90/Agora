@@ -48,6 +48,17 @@ try {
     await assert.rejects(pinFile(filePath), /404/);
     assert.equal(calls, 1, "should not retry non-retryable 4xx status");
   }
+
+  {
+    process.env.AGORA_IPFS_LOCAL_DIR = path.join(tempDir, "local-store");
+    resetConfigCache();
+    globalThis.fetch = (async () => {
+      throw new Error("local IPFS mode should not call fetch");
+    }) as typeof fetch;
+
+    const cid = await pinFile(filePath);
+    assert.match(cid, /^ipfs:\/\/local-/);
+  }
 } finally {
   globalThis.fetch = originalFetch;
   process.env = originalEnv;

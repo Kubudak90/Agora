@@ -16,8 +16,16 @@ import {
   validateTrustedChallengeSpec,
 } from "../schemas/challenge-spec.js";
 import { createChallengeExecution } from "../schemas/execution-contract.js";
-import { createCsvTableEvaluationContract } from "../schemas/scorer-runtime.js";
-import { createCsvTableSubmissionContract } from "../schemas/submission-contract.js";
+import {
+  createCsvTableEvaluationContract,
+  createJsonFileEvaluationContract,
+  createOpaqueFileEvaluationContract,
+} from "../schemas/scorer-runtime.js";
+import {
+  createCsvTableSubmissionContract,
+  createJsonFileSubmissionContract,
+  createOpaqueFileSubmissionContract,
+} from "../schemas/submission-contract.js";
 
 const scorerImage = resolveOfficialScorerImage("official_table_metric_v1");
 if (!scorerImage) {
@@ -160,7 +168,10 @@ const runtimeConfigFromPlan = resolveChallengeRuntimeConfigFromPlanCache({
   execution_plan_json: executionPlanCache,
 });
 assert.equal(runtimeConfigFromPlan.submissionContract?.kind, "csv_table");
-assert.equal(runtimeConfigFromPlan.evaluationContract?.columns.id, "sample_id");
+if (runtimeConfigFromPlan.evaluationContract?.kind !== "csv_table") {
+  throw new Error("expected csv_table evaluation contract from plan cache");
+}
+assert.equal(runtimeConfigFromPlan.evaluationContract.columns.id, "sample_id");
 
 assert.throws(
   () =>
@@ -186,6 +197,150 @@ assert.throws(
 
 const scoreability = validateChallengeScoreability(result.data);
 assert.equal(scoreability.ok, true, "sample spec should be scoreable");
+
+const exactMatchImage = resolveOfficialScorerImage("official_exact_match_v1");
+if (!exactMatchImage) {
+  throw new Error("expected official_exact_match_v1 scorer image");
+}
+
+const rankingImage = resolveOfficialScorerImage("official_ranking_metric_v1");
+if (!rankingImage) {
+  throw new Error("expected official_ranking_metric_v1 scorer image");
+}
+
+const jsonSample = trustedChallengeSpecSchema.safeParse({
+  ...sample,
+  id: "json-001",
+  execution: createChallengeExecution({
+    template: "official_exact_match_v1",
+    scorerImage: exactMatchImage,
+    metric: "exact_match",
+    comparator: "maximize",
+    evaluationArtifactUri: "ipfs://QmHiddenJson",
+    evaluationContract: createJsonFileEvaluationContract(),
+  }),
+  artifacts: [
+    sample.artifacts[0],
+    {
+      artifact_id: "artifact-hidden-json",
+      role: "hidden_labels",
+      visibility: "private",
+      uri: "ipfs://QmHiddenJson",
+      file_name: "hidden_labels.json",
+    },
+  ],
+  submission_contract: createJsonFileSubmissionContract(),
+});
+assert.equal(jsonSample.success, true, "json spec should validate");
+
+const opaqueSample = trustedChallengeSpecSchema.safeParse({
+  ...sample,
+  id: "opaque-001",
+  type: "custom",
+  execution: createChallengeExecution({
+    template: "official_exact_match_v1",
+    scorerImage: exactMatchImage,
+    metric: "exact_match",
+    comparator: "maximize",
+    evaluationArtifactUri: "ipfs://QmHiddenText",
+    evaluationContract: createOpaqueFileEvaluationContract({
+      extension: ".txt",
+      mime: "text/plain",
+    }),
+  }),
+  artifacts: [
+    sample.artifacts[0],
+    {
+      artifact_id: "artifact-hidden-text",
+      role: "hidden_labels",
+      visibility: "private",
+      uri: "ipfs://QmHiddenText",
+      file_name: "hidden_labels.txt",
+      mime_type: "text/plain",
+    },
+  ],
+  submission_contract: createOpaqueFileSubmissionContract({
+    extension: ".py",
+    mime: "text/x-python",
+  }),
+});
+assert.equal(opaqueSample.success, true, "opaque spec should validate");
+
+const rankingSample = trustedChallengeSpecSchema.safeParse({
+  ...sample,
+  id: "ranking-001",
+  type: "custom",
+  execution: createChallengeExecution({
+    template: "official_ranking_metric_v1",
+    scorerImage: rankingImage,
+    metric: "ndcg",
+    comparator: "maximize",
+    evaluationArtifactUri: "ipfs://QmHiddenRanking",
+    evaluationContract: createCsvTableEvaluationContract({
+      requiredColumns: ["peptide_id", "reference_rank"],
+      idColumn: "peptide_id",
+      valueColumn: "reference_rank",
+    }),
+  }),
+  artifacts: [
+    sample.artifacts[0],
+    {
+      artifact_id: "artifact-hidden-ranking",
+      role: "hidden_labels",
+      visibility: "private",
+      uri: "ipfs://QmHiddenRanking",
+      file_name: "hidden_ranking.csv",
+    },
+  ],
+  submission_contract: createCsvTableSubmissionContract({
+    requiredColumns: ["peptide_id", "predicted_score"],
+    idColumn: "peptide_id",
+    valueColumn: "predicted_score",
+  }),
+});
+assert.equal(rankingSample.success, true, "ranking spec should validate");
+if (!opaqueSample.success) {
+  throw new Error("Expected opaque sample spec to parse");
+}
+const opaqueResolved = resolveChallengeExecutionFromTrustedSpec(
+  opaqueSample.data,
+);
+assert.equal(opaqueResolved.mount.evaluationBundleName, "ground_truth.txt");
+assert.equal(opaqueResolved.mount.submissionFileName, "submission.py");
+
+const mixedKindsSample = trustedChallengeSpecSchema.safeParse({
+  ...sample,
+  id: "json-mismatch-001",
+  execution: createChallengeExecution({
+    template: "official_exact_match_v1",
+    scorerImage: exactMatchImage,
+    metric: "exact_match",
+    comparator: "maximize",
+    evaluationArtifactUri: "ipfs://QmHiddenJson",
+    evaluationContract: createCsvTableEvaluationContract({
+      requiredColumns: ["id", "label"],
+      idColumn: "id",
+      valueColumn: "label",
+      allowExtraColumns: false,
+    }),
+  }),
+  artifacts: [
+    sample.artifacts[0],
+    {
+      artifact_id: "artifact-hidden-json",
+      role: "hidden_labels",
+      visibility: "private",
+      uri: "ipfs://QmHiddenJson",
+      file_name: "hidden_labels.csv",
+    },
+  ],
+  submission_contract: createJsonFileSubmissionContract(),
+});
+assert.equal(
+  mixedKindsSample.success,
+  false,
+  "template-incompatible evaluation/submission kind pairs should fail",
+);
 
 const canonicalized = await canonicalizeChallengeSpec(result.data, {
   resolveOfficialPresetDigests: false,

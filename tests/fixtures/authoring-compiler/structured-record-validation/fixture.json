@@ -1,0 +1,69 @@
+{
+  "id": "structured-record-validation",
+  "table_scorer_support": "supported",
+  "intent_family": "structured_record_score",
+  "artifacts_root": "uploads",
+  "prompt_variants_root": "prompt-variants",
+  "compile_invariants": {
+    "challenge_type": "custom",
+    "template": "official_structured_record_v1",
+    "evaluator_archetype": "structured_record_score",
+    "metric": "validation_score",
+    "artifact_roles": [
+      {
+        "file_name": "incident_report_schema.json",
+        "role": "submission_schema",
+        "visibility": "public"
+      },
+      {
+        "file_name": "incident_report_rubric.json",
+        "role": "hidden_validation_rubric",
+        "visibility": "private"
+      }
+    ],
+    "submission_contract": {
+      "kind": "json_file"
+    }
+  },
+  "acceptable_compile_states": ["awaiting_input"],
+  "disallowed_outcomes": {
+    "disallowed_templates": ["official_table_metric_v1", "official_exact_match_v1"],
+    "recommended_actions": []
+  },
+  "prompt_variants": [
+    {
+      "id": "direct-poster-brief",
+      "file": "prompt-variants/direct-poster-brief.md",
+      "acceptable_compile_states": ["awaiting_input"],
+      "expected_follow_up_topics": [
+        "hidden validation rubric",
+        "required JSON fields",
+        "allowed values",
+        "reward",
+        "submission window"
+      ]
+    },
+    {
+      "id": "ops-chat-brief",
+      "file": "prompt-variants/ops-chat-brief.md",
+      "acceptable_compile_states": ["awaiting_input"],
+      "expected_follow_up_topics": [
+        "validation contract",
+        "required fields",
+        "JSON submission artifact",
+        "reward"
+      ]
+    },
+    {
+      "id": "minimal-thread-brief",
+      "file": "prompt-variants/minimal-thread-brief.md",
+      "acceptable_compile_states": ["awaiting_input"],
+      "expected_follow_up_topics": [
+        "rubric file",
+        "JSON report format",
+        "winner rule",
+        "submission window"
+      ]
+    }
+  ]
+}

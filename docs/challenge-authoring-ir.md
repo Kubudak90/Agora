@@ -67,7 +67,8 @@ answer:
 - what solvers are expected to submit
 - how winning is measured
 - which artifacts are public vs hidden
-- which execution template and metric fit
+- which submission kind the caller intends
+- which execution template and metric resolve from that intent
 - what information is still missing
 - why Agora rejected the task if it cannot be compiled into a valid challenge
 
@@ -116,11 +117,14 @@ type ChallengeAuthoringIr = {
     unsupported_reason: ValidationIssue | null;
   } | null;
   execution: {
+    submission_kind: "csv_table" | "json_file" | "opaque_file" | null;
     template: string | null;
     metric: string | null;
     comparator: "maximize" | "minimize" | "closest_match" | "pass_fail" | "custom" | null;
     evaluation_artifact_id: string | null;
+    sample_submission_artifact_id: string | null;
     visible_artifact_ids: string[];
+    evaluation_contract_kind: "csv_table" | "json_file" | "opaque_file" | null;
     evaluation_columns: {
       id: string | null;
       value: string | null;
@@ -165,10 +169,14 @@ Deterministic compile decides whether Agora can produce a valid challenge spec.
 It validates:
 
 - required intent fields
+- submission-kind support
 - execution template support
 - metric validity
 - artifact-role completeness
+- sample-submission availability for `opaque_file`
 - submission contract shape
+- evaluation contract shape
+- template compatibility for `metric + submission_kind`
 - scorer transparency inputs
 - dry-run viability
 
@@ -181,6 +189,18 @@ Compile output is the authoritative source for:
 
 The shared assessment result is the authoritative source for public validation
 returned by create, patch, and get.
+
+Compiler guidance rule:
+
+- the compiler may use official scorer registry metadata to produce clearer
+  missing-field and unsupported-pair messages
+- that guidance is derived from the resolved scorer lane
+- the compiler may also use registry-backed scorer-intent hints to prefer an
+  obviously implied submission kind or to suggest likely supported lanes when
+  metric/submission-kind input is still missing
+- the IR does not persist a separate `evaluation_mode`, `scoring_family`, or
+  other public classification enum
+- routing still comes from the resolved `metric + submission_kind -> template`
 
 ## Bottom Line
 

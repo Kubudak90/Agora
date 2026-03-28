@@ -76,6 +76,7 @@ export function buildAuthoringIr(input: {
     ingested_at?: string;
     raw_context?: Record<string, unknown> | null;
   };
+  submissionKind?: "csv_table" | "json_file" | "opaque_file" | null;
   template?: string | null;
   metric?: string | null;
   comparator?:
@@ -86,7 +87,9 @@ export function buildAuthoringIr(input: {
     | "custom"
     | null;
   evaluationArtifactId?: string | null;
+  sampleSubmissionArtifactId?: string | null;
   visibleArtifactIds?: string[];
+  evaluationContractKind?: "csv_table" | "json_file" | "opaque_file" | null;
   evaluationIdColumn?: string | null;
   evaluationValueColumn?: string | null;
   submissionIdColumn?: string | null;
@@ -143,11 +146,14 @@ export function buildAuthoringIr(input: {
     },
     validation_snapshot: input.validationSnapshot ?? null,
     execution: {
+      submission_kind: input.submissionKind ?? null,
       template: input.template ?? null,
       metric: input.metric ?? null,
       comparator: input.comparator ?? null,
       evaluation_artifact_id: input.evaluationArtifactId ?? null,
+      sample_submission_artifact_id: input.sampleSubmissionArtifactId ?? null,
       visible_artifact_ids: input.visibleArtifactIds ?? [],
+      evaluation_contract_kind: input.evaluationContractKind ?? null,
       evaluation_columns: {
         id: input.evaluationIdColumn ?? null,
         value: input.evaluationValueColumn ?? null,

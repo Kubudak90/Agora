@@ -1,7 +1,7 @@
 import {
   ACTIVE_CONTRACT_VERSION,
   type ChallengeSpecOutput,
-  isValidPinnedSpecCid,
+  isValidStoredIpfsUri,
   parseChallengeSpecDocument,
   validateChallengeSpec,
 } from "@agora/common";
@@ -37,8 +37,8 @@ export async function fetchValidatedChallengeSpec(
   specCid: string,
   chainId: number,
 ): Promise<ChallengeSpecOutput> {
-  if (!isValidPinnedSpecCid(specCid)) {
-    throw new Error(`Invalid or placeholder spec CID: ${specCid}`);
+  if (!isValidStoredIpfsUri(specCid)) {
+    throw new Error(`Invalid or unreadable spec CID: ${specCid}`);
   }
 
   const rawSpec = await getText(specCid);

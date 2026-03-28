@@ -17,6 +17,7 @@ export * from "./schemas/authoring-core.js";
 export * from "./schemas/agent-api.js";
 export * from "./schemas/scorer-executor.js";
 export * from "./schemas/scorer-runtime.js";
+export * from "./schemas/structured-record-rubric.js";
 export * from "./schemas/submission-contract.js";
 export * from "./schemas/submission.js";
 export * from "./address.js";

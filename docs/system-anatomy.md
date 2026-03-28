@@ -108,6 +108,9 @@ catalog:
 - supported metrics
 - resource limits
 - mount layout
+- descriptive scorer guidance exposed through authoring capabilities
+- current standard lanes include table metrics, ranking, exact-match, and
+  structured-record validation
 
 ### Layer 2: Session authoring
 

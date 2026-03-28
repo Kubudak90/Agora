@@ -1213,6 +1213,26 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           },
         },
       },
+      "/api/authoring/capabilities": {
+        get: {
+          operationId: "getAuthoringCapabilities",
+          summary:
+            "Describe standard authoring execution capabilities for authenticated agents",
+          security: authoringSecurity,
+          responses: {
+            "200": {
+              description: "Supported metric and submission-kind pairs.",
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/AuthoringCapabilitiesResponse",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/authoring/sessions/{id}": {
         get: {
           operationId: "getAuthoringSession",
@@ -1801,11 +1821,114 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           },
           required: ["artifact_id", "uri", "file_name", "role", "source_url"],
         },
+        AuthoringCapabilityExecutionField: {
+          type: "string",
+          enum: [
+            "metric",
+            "submission_kind",
+            "evaluation_artifact_id",
+            "sample_submission_artifact_id",
+            "evaluation_id_column",
+            "evaluation_value_column",
+            "submission_id_column",
+            "submission_value_column",
+          ],
+        },
+        AuthoringSubmissionKindGuidance: {
+          type: "object",
+          properties: {
+            summary: { type: "string" },
+            evaluation_artifact_description: { type: "string" },
+            submission_description: { type: "string" },
+            dry_run_description: { type: "string" },
+            sample_submission_required: { type: "boolean" },
+            use_cases: {
+              type: "array",
+              items: { type: "string" },
+            },
+            follow_up_topics: {
+              type: "array",
+              items: { type: "string" },
+            },
+          },
+          required: [
+            "summary",
+            "evaluation_artifact_description",
+            "submission_description",
+            "dry_run_description",
+            "sample_submission_required",
+            "use_cases",
+            "follow_up_topics",
+          ],
+        },
+        AuthoringEvaluatorArchetype: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            label: { type: "string" },
+            description: { type: "string" },
+          },
+          required: ["id", "label", "description"],
+        },
+        AuthoringSubmissionKindCapability: {
+          type: "object",
+          properties: {
+            template_id: { type: "string" },
+            template_label: { type: "string" },
+            evaluator_archetype: {
+              anyOf: [
+                { $ref: "#/components/schemas/AuthoringEvaluatorArchetype" },
+                { type: "null" },
+              ],
+            },
+            submission_kind: {
+              type: "string",
+              enum: ["csv_table", "json_file", "opaque_file"],
+            },
+            required_fields: {
+              type: "array",
+              items: {
+                $ref: "#/components/schemas/AuthoringCapabilityExecutionField",
+              },
+            },
+            guidance: {
+              $ref: "#/components/schemas/AuthoringSubmissionKindGuidance",
+            },
+          },
+          required: [
+            "template_id",
+            "template_label",
+            "evaluator_archetype",
+            "submission_kind",
+            "required_fields",
+            "guidance",
+          ],
+        },
+        AuthoringMetricCapability: {
+          type: "object",
+          properties: {
+            metric: { type: "string" },
+            label: { type: "string" },
+            objective: { type: "string", enum: ["maximize", "minimize"] },
+            submission_options: {
+              type: "array",
+              items: {
+                $ref: "#/components/schemas/AuthoringSubmissionKindCapability",
+              },
+            },
+          },
+          required: ["metric", "label", "objective", "submission_options"],
+        },
         AuthoringSessionExecutionInput: {
           type: "object",
           properties: {
             metric: { type: "string" },
+            submission_kind: {
+              type: "string",
+              enum: ["csv_table", "json_file", "opaque_file"],
+            },
             evaluation_artifact_id: { type: "string" },
+            sample_submission_artifact_id: { type: "string" },
             evaluation_id_column: { type: "string" },
             evaluation_value_column: { type: "string" },
             submission_id_column: { type: "string" },
@@ -1816,8 +1939,13 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           type: "object",
           properties: {
             metric: { type: "string" },
+            submission_kind: {
+              type: "string",
+              enum: ["csv_table", "json_file", "opaque_file"],
+            },
             objective: { type: "string", enum: ["maximize", "minimize"] },
             evaluation_artifact_id: { type: "string" },
+            sample_submission_artifact_id: { type: "string" },
             evaluation_id_column: { type: "string" },
             evaluation_value_column: { type: "string" },
             submission_id_column: { type: "string" },
@@ -2113,6 +2241,24 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
               items: {
                 $ref: "#/components/schemas/AuthoringSessionListItem",
               },
+            },
+          },
+          required: ["data"],
+        },
+        AuthoringCapabilitiesResponse: {
+          type: "object",
+          properties: {
+            data: {
+              type: "object",
+              properties: {
+                metrics: {
+                  type: "array",
+                  items: {
+                    $ref: "#/components/schemas/AuthoringMetricCapability",
+                  },
+                },
+              },
+              required: ["metrics"],
             },
           },
           required: ["data"],

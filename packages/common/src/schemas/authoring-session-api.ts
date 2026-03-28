@@ -16,7 +16,10 @@ const normalizedAddressSchema = z
   .trim()
   .toLowerCase()
   .regex(/^0x[a-f0-9]{40}$/);
-const hexDataSchema = z.string().trim().regex(/^0x[a-fA-F0-9]+$/);
+const hexDataSchema = z
+  .string()
+  .trim()
+  .regex(/^0x[a-fA-F0-9]+$/);
 const decimalUnitsSchema = z.string().trim().regex(/^\d+$/);
 
 export const authoringSessionPublicStateSchema = z.enum([
@@ -52,10 +55,29 @@ export const authoringSessionArtifactRefSchema = z
   })
   .strict();
 
+export const authoringSessionSubmissionKindSchema = z.enum([
+  "csv_table",
+  "json_file",
+  "opaque_file",
+]);
+
+export const authoringCapabilityExecutionFieldSchema = z.enum([
+  "metric",
+  "submission_kind",
+  "evaluation_artifact_id",
+  "sample_submission_artifact_id",
+  "evaluation_id_column",
+  "evaluation_value_column",
+  "submission_id_column",
+  "submission_value_column",
+]);
+
 export const authoringSessionExecutionInputSchema = z
   .object({
     metric: z.string().trim().min(1).optional(),
+    submission_kind: authoringSessionSubmissionKindSchema.optional(),
     evaluation_artifact_id: z.string().trim().min(1).optional(),
+    sample_submission_artifact_id: z.string().trim().min(1).optional(),
     evaluation_id_column: z.string().trim().min(1).optional(),
     evaluation_value_column: z.string().trim().min(1).optional(),
     submission_id_column: z.string().trim().min(1).optional(),
@@ -66,8 +88,10 @@ export const authoringSessionExecutionInputSchema = z
 export const authoringSessionResolvedExecutionSchema = z
   .object({
     metric: z.string().trim().min(1).optional(),
+    submission_kind: authoringSessionSubmissionKindSchema.optional(),
     objective: authoringSessionObjectiveSchema.optional(),
     evaluation_artifact_id: z.string().trim().min(1).optional(),
+    sample_submission_artifact_id: z.string().trim().min(1).optional(),
     evaluation_id_column: z.string().trim().min(1).optional(),
     evaluation_value_column: z.string().trim().min(1).optional(),
     submission_id_column: z.string().trim().min(1).optional(),
@@ -110,37 +134,129 @@ export const authoringSessionArtifactSchema = z
   })
   .strict();
 
-export const authoringSessionSubmissionContractSchema = z
+export const authoringSubmissionKindGuidanceSchema = z
   .object({
-    version: z.literal("v1"),
-    kind: z.literal("csv_table"),
-    extension: z.literal(".csv"),
-    mime: z.literal("text/csv"),
-    max_bytes: z.number().int().positive(),
-    columns: z
-      .object({
-        required: z.array(z.string().trim().min(1)).min(1),
-        id: z.string().trim().min(1),
-        value: z.string().trim().min(1),
-        allow_extra: z.boolean(),
-      })
-      .strict(),
+    summary: z.string().trim().min(1),
+    evaluation_artifact_description: z.string().trim().min(1),
+    submission_description: z.string().trim().min(1),
+    dry_run_description: z.string().trim().min(1),
+    sample_submission_required: z.boolean(),
+    use_cases: z.array(z.string().trim().min(1)).min(1),
+    follow_up_topics: z.array(z.string().trim().min(1)).min(1),
   })
   .strict();
 
-export const authoringSessionEvaluationContractSchema = z
+export const authoringEvaluatorArchetypeSchema = z
   .object({
-    kind: z.literal("csv_table"),
-    columns: z
-      .object({
-        required: z.array(z.string().trim().min(1)).min(1),
-        id: z.string().trim().min(1),
-        value: z.string().trim().min(1),
-        allow_extra: z.boolean(),
-      })
-      .strict(),
+    id: z.string().trim().min(1),
+    label: z.string().trim().min(1),
+    description: z.string().trim().min(1),
   })
   .strict();
+
+export const authoringSubmissionKindCapabilitySchema = z
+  .object({
+    template_id: z.string().trim().min(1),
+    template_label: z.string().trim().min(1),
+    evaluator_archetype: authoringEvaluatorArchetypeSchema.nullable(),
+    submission_kind: authoringSessionSubmissionKindSchema,
+    required_fields: z.array(authoringCapabilityExecutionFieldSchema).min(1),
+    guidance: authoringSubmissionKindGuidanceSchema,
+  })
+  .strict();
+
+export const authoringMetricCapabilitySchema = z
+  .object({
+    metric: z.string().trim().min(1),
+    label: z.string().trim().min(1),
+    objective: authoringSessionObjectiveSchema,
+    submission_options: z
+      .array(authoringSubmissionKindCapabilitySchema)
+      .min(1),
+  })
+  .strict();
+
+export const authoringCapabilitiesSchema = z
+  .object({
+    metrics: z.array(authoringMetricCapabilitySchema).min(1),
+  })
+  .strict();
+
+export const authoringSessionSubmissionContractSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z
+      .object({
+        version: z.literal("v1"),
+        kind: z.literal("csv_table"),
+        extension: z.literal(".csv"),
+        mime: z.literal("text/csv"),
+        max_bytes: z.number().int().positive(),
+        columns: z
+          .object({
+            required: z.array(z.string().trim().min(1)).min(1),
+            id: z.string().trim().min(1),
+            value: z.string().trim().min(1),
+            allow_extra: z.boolean(),
+          })
+          .strict(),
+      })
+      .strict(),
+    z
+      .object({
+        version: z.literal("v1"),
+        kind: z.literal("json_file"),
+        extension: z.literal(".json"),
+        mime: z.literal("application/json"),
+        max_bytes: z.number().int().positive(),
+      })
+      .strict(),
+    z
+      .object({
+        version: z.literal("v1"),
+        kind: z.literal("opaque_file"),
+        extension: z.string().trim().min(1).nullable(),
+        mime: z.string().trim().min(1).nullable(),
+        max_bytes: z.number().int().positive(),
+      })
+      .strict(),
+  ],
+);
+
+export const authoringSessionEvaluationContractSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z
+      .object({
+        kind: z.literal("csv_table"),
+        columns: z
+          .object({
+            required: z.array(z.string().trim().min(1)).min(1),
+            id: z.string().trim().min(1),
+            value: z.string().trim().min(1),
+            allow_extra: z.boolean(),
+          })
+          .strict(),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("json_file"),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal("opaque_file"),
+        file: z
+          .object({
+            extension: z.string().trim().min(1).nullable(),
+            mime: z.string().trim().min(1).nullable(),
+          })
+          .strict(),
+      })
+      .strict(),
+  ],
+);
 
 export const authoringSessionRewardSchema = z
   .object({
@@ -277,6 +393,12 @@ export const authoringSessionResponseSchema = z
 export const listAuthoringSessionsResponseSchema = z
   .object({
     data: z.array(authoringSessionListItemSchema),
+  })
+  .strict();
+
+export const authoringCapabilitiesResponseSchema = z
+  .object({
+    data: authoringCapabilitiesSchema,
   })
   .strict();
 
@@ -453,6 +575,9 @@ export type AuthoringSessionListItemOutput = z.output<
 export type AuthoringSessionOutput = z.output<typeof authoringSessionSchema>;
 export type AuthoringSessionResponseOutput = z.output<
   typeof authoringSessionResponseSchema
+>;
+export type AuthoringCapabilitiesResponseOutput = z.output<
+  typeof authoringCapabilitiesResponseSchema
 >;
 export type AuthoringAgentPrincipalOutput = z.output<
   typeof authoringAgentPrincipalSchema

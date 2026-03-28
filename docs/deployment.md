@@ -144,7 +144,7 @@ Notes:
 
 - `pnpm scorers:verify` requires a running Docker daemon.
 - It verifies the production invariant, not just digest resolution: official scorer images must be anonymously resolvable from GHCR and anonymously pullable with Docker.
-- The shipped official execution-template catalog is intentionally narrow. Today the primary template is `official_table_metric_v1`; do not add placeholder templates unless a real published scorer artifact exists for them.
+- The shipped official execution-template catalog is intentionally narrow. Do not add placeholder templates unless a real published scorer artifact exists for them.
 - This repo now ships a single rebased Supabase baseline. Reset the schema and apply [001_baseline.sql](/Users/changyuesin/Agora/packages/db/supabase/migrations/001_baseline.sql) instead of attempting an incremental migration chain.
 
 Fly deployment checks before production cutover:
@@ -272,7 +272,10 @@ This section covers non-code work for deployment across hosted systems.
 - If the repo owner and GHCR namespace differ, provide `GHCR_PAT` (with `write:packages`) and, if needed, `GHCR_USERNAME` to the workflow so it can push into the org package namespace.
 - Make official scorer packages public in GHCR so solvers and verifiers can inspect and pull them without credentials.
 - If you cannot make the package public yet, provide `AGORA_GHCR_TOKEN` for any API or worker environment that resolves official image digests, and configure Docker auth on the worker host separately. Public packages are still the preferred steady state.
-- Publish stable release tags (for example `:v1`) and resolve them to pinned `@sha256:` digests before challenge persistence. Do not use `:latest`.
+- Publish the workflow's immutable `:sha-<git-commit>` tag and resolve it to
+  the pinned `@sha256:` digest before challenge persistence. Stable release
+  tags such as `:v1` may exist as aliases, but the official scorer registry
+  should prefer the immutable sha tag. Do not use `:latest`.
 - Verify tags/digests referenced by official execution templates are available.
 - Do not treat amd64-only official images as healthy for release. Local Apple Silicon operator/developer hosts are part of the supported verification surface.
 - Do not bake hidden labels, hidden test sets, or other evaluation-only data into the image. Put that material in the evaluation bundle or mounted dataset CIDs instead.
