@@ -430,9 +430,9 @@ export const OFFICIAL_SCORER_CATALOG = {
     id: "official_table_metric_v1",
     label: "Official Table Metric V1",
     scorerImageTag:
-      "ghcr.io/andymolecule/gems-tabular-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f",
+      "ghcr.io/andymolecule/gems-tabular-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
-      "ghcr.io/andymolecule/gems-tabular-scorer@sha256:b5f15b2d056c024c08f2f8a17e521e6ae8837ff49deda2572476b7a649bd17b5",
+      "ghcr.io/andymolecule/gems-tabular-scorer@sha256:77bc19d75cb8185832f6506076215c63a33ea75c309906446333e66bf43a8bd3",
     supportedMetrics: OFFICIAL_TABLE_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],
@@ -467,9 +467,10 @@ export const OFFICIAL_SCORER_CATALOG = {
   official_ranking_metric_v1: defineOfficialScorerCatalogEntry({
     id: "official_ranking_metric_v1",
     label: "Official Ranking Metric V1",
-    scorerImageTag: "ghcr.io/andymolecule/gems-ranking-scorer:v1",
+    scorerImageTag:
+      "ghcr.io/andymolecule/gems-ranking-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
-      "ghcr.io/andymolecule/gems-ranking-scorer@sha256:f6ac76fb5105c85c22de0fb13a12e28ed528435eff01c2e6ea9d7596024660e7",
+      "ghcr.io/andymolecule/gems-ranking-scorer@sha256:6240d469c10c5325449e4aec584499f93397115ae1369682c5b7001a1d091582",
     supportedMetrics: OFFICIAL_RANKING_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],
@@ -506,9 +507,9 @@ export const OFFICIAL_SCORER_CATALOG = {
     id: "official_exact_match_v1",
     label: "Official Exact Match V1",
     scorerImageTag:
-      "ghcr.io/andymolecule/gems-match-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f",
+      "ghcr.io/andymolecule/gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
-      "ghcr.io/andymolecule/gems-match-scorer@sha256:315f4e058b8bcd86e16b77f49bb418bfa06392fe163000dd53841e9b516f9a64",
+      "ghcr.io/andymolecule/gems-match-scorer@sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9",
     supportedMetrics: OFFICIAL_EXACT_MATCH_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],
@@ -584,9 +585,10 @@ export const OFFICIAL_SCORER_CATALOG = {
   official_structured_record_v1: defineOfficialScorerCatalogEntry({
     id: "official_structured_record_v1",
     label: "Official Structured Record V1",
-    scorerImageTag: "ghcr.io/andymolecule/gems-match-scorer:v2",
+    scorerImageTag:
+      "ghcr.io/andymolecule/gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
-      "ghcr.io/andymolecule/gems-match-scorer@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "ghcr.io/andymolecule/gems-match-scorer@sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9",
     supportedMetrics: OFFICIAL_STRUCTURED_RECORD_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],

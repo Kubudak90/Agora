@@ -46,7 +46,7 @@ assert.equal(
 );
 assert.equal(
   tableMetricTag,
-  "ghcr.io/andymolecule/gems-tabular-scorer:sha-d7f82f1065efa6e22db6a06c0621d59af738681f",
+  "ghcr.io/andymolecule/gems-tabular-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
 );
 assert.ok(tableMetricImage.includes("@sha256:"));
 assert.deepEqual(resolveOfficialScorerMount("official_table_metric_v1"), {
