@@ -246,9 +246,9 @@ test("GET /capabilities returns supported metric and submission-kind requirement
     data?: {
       metrics?: Array<{
         metric?: string;
+        template_id?: string;
+        template_label?: string;
         submission_options?: Array<{
-          template_id?: string;
-          template_label?: string;
           evaluator_archetype?: {
             id?: string;
             label?: string;
@@ -272,10 +272,10 @@ test("GET /capabilities returns supported metric and submission-kind requirement
 
   const metrics = body.data?.metrics ?? [];
   const rmseCapability = metrics.find((metric) => metric.metric === "rmse");
+  assert.equal(rmseCapability?.template_id, "official_table_metric_v1");
+  assert.equal(rmseCapability?.template_label, "Official Table Metric V1");
   assert.deepEqual(rmseCapability?.submission_options, [
     {
-      template_id: "official_table_metric_v1",
-      template_label: "Official Table Metric V1",
       evaluator_archetype: {
         id: "structured_table_score",
         label: "Structured Table Score",
@@ -316,10 +316,10 @@ test("GET /capabilities returns supported metric and submission-kind requirement
   ]);
 
   const ndcgCapability = metrics.find((metric) => metric.metric === "ndcg");
+  assert.equal(ndcgCapability?.template_id, "official_ranking_metric_v1");
+  assert.equal(ndcgCapability?.template_label, "Official Ranking Metric V1");
   assert.deepEqual(ndcgCapability?.submission_options, [
     {
-      template_id: "official_ranking_metric_v1",
-      template_label: "Official Ranking Metric V1",
       evaluator_archetype: {
         id: "structured_table_score",
         label: "Structured Table Score",
@@ -362,10 +362,13 @@ test("GET /capabilities returns supported metric and submission-kind requirement
   const exactMatchCapability = metrics.find(
     (metric) => metric.metric === "exact_match",
   );
+  assert.equal(exactMatchCapability?.template_id, "official_exact_match_v1");
+  assert.equal(
+    exactMatchCapability?.template_label,
+    "Official Exact Match V1",
+  );
   assert.deepEqual(exactMatchCapability?.submission_options, [
     {
-      template_id: "official_exact_match_v1",
-      template_label: "Official Exact Match V1",
       evaluator_archetype: {
         id: "exact_artifact_match",
         label: "Exact Artifact Match",
@@ -404,8 +407,6 @@ test("GET /capabilities returns supported metric and submission-kind requirement
       },
     },
     {
-      template_id: "official_exact_match_v1",
-      template_label: "Official Exact Match V1",
       evaluator_archetype: {
         id: "exact_artifact_match",
         label: "Exact Artifact Match",
@@ -440,8 +441,6 @@ test("GET /capabilities returns supported metric and submission-kind requirement
       },
     },
     {
-      template_id: "official_exact_match_v1",
-      template_label: "Official Exact Match V1",
       evaluator_archetype: {
         id: "opaque_file_judge",
         label: "Opaque File Judge",
@@ -481,10 +480,16 @@ test("GET /capabilities returns supported metric and submission-kind requirement
   const structuredRecordCapability = metrics.find(
     (metric) => metric.metric === "validation_score",
   );
+  assert.equal(
+    structuredRecordCapability?.template_id,
+    "official_structured_record_v1",
+  );
+  assert.equal(
+    structuredRecordCapability?.template_label,
+    "Official Structured Record V1",
+  );
   assert.deepEqual(structuredRecordCapability?.submission_options, [
     {
-      template_id: "official_structured_record_v1",
-      template_label: "Official Structured Record V1",
       evaluator_archetype: {
         id: "structured_record_score",
         label: "Structured Record Score",
@@ -515,6 +520,52 @@ test("GET /capabilities returns supported metric and submission-kind requirement
           "What hidden JSON rubric or validation contract defines a valid submission?",
           "Which required JSON fields and allowed values determine the validation score?",
           "Should solvers submit one structured JSON artifact?",
+        ],
+      },
+    },
+  ]);
+
+  const passRateCapability = metrics.find(
+    (metric) => metric.metric === "pass_rate",
+  );
+  assert.equal(passRateCapability?.template_id, "official_code_execution_v1");
+  assert.equal(
+    passRateCapability?.template_label,
+    "Official Code Execution V1",
+  );
+  assert.deepEqual(passRateCapability?.submission_options, [
+    {
+      evaluator_archetype: {
+        id: "bundle_or_code_judge",
+        label: "Bundle Or Code Judge",
+        description:
+          "Run a tightly-scoped deterministic judge over a solver-provided bundle, notebook, or code artifact.",
+      },
+      submission_kind: "opaque_file",
+      required_fields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+        "sample_submission_artifact_id",
+      ],
+      guidance: {
+        summary:
+          "Run a solver Python script against a hidden deterministic test harness and score by pass rate.",
+        evaluation_artifact_description:
+          "Upload a private harness bundle, typically a .zip file, that contains agora-harness.json plus the hidden test inputs and expected outputs.",
+        submission_description:
+          "Solvers submit one Python file whose extension and MIME type match the compiled opaque-file contract.",
+        dry_run_description:
+          "Agora dry-runs the scorer with the hidden harness bundle plus a poster-supplied sample Python submission before publish.",
+        sample_submission_required: true,
+        use_cases: [
+          "Code-generation or debugging challenges where solver Python scripts must pass a hidden deterministic test suite.",
+          "Single-file algorithm or data-processing tasks scored by how many hidden stdin/stdout cases pass.",
+        ],
+        follow_up_topics: [
+          "Does the hidden harness bundle include agora-harness.json plus all test input and expected output files?",
+          "Which sample Python script proves the scorer and harness work before publish?",
+          "Should solver submissions stay single-file Python rather than notebooks or multi-file archives for this first slice?",
         ],
       },
     },

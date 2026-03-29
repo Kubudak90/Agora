@@ -182,13 +182,25 @@ test("openapi document is served from well-known path", async () => {
     "authoring submission kind capabilities should expose registry guidance",
   );
   assert.ok(
-    "template_id" in (authoringSubmissionKindCapability.properties ?? {}),
-    "authoring submission kind capabilities should expose template ids",
+    !("template_id" in (authoringSubmissionKindCapability.properties ?? {})),
+    "authoring submission kind capabilities should not duplicate template ids",
   );
   assert.ok(
     "evaluator_archetype" in
       (authoringSubmissionKindCapability.properties ?? {}),
     "authoring submission kind capabilities should expose evaluator archetypes",
+  );
+  assert.ok(
+    "template_id" in (authoringMetricCapability.properties ?? {}),
+    "authoring metric capabilities should expose template ids",
+  );
+  const authoringCapabilitiesResponse = body.components?.schemas
+    ?.AuthoringCapabilitiesResponse as {
+      properties?: Record<string, unknown>;
+    };
+  assert.ok(
+    authoringCapabilitiesResponse,
+    "openapi should expose the authoring capabilities response schema",
   );
 
   const authoringSubmissionKindGuidance = body.components?.schemas

@@ -70,8 +70,6 @@ export type AuthoringCapabilityExecutionField =
   | "submission_value_column";
 
 export interface AuthoringSubmissionKindCapability {
-  templateId: string;
-  templateLabel: string;
   submissionKind: OfficialScorerSubmissionKind;
   requiredExecutionFields: AuthoringCapabilityExecutionField[];
   guidance: OfficialScorerAuthoringGuidance;
@@ -82,14 +80,18 @@ export interface AuthoringMetricCapability {
   metric: string;
   label: string;
   objective: OfficialScorerComparatorOutput;
+  templateId: string;
+  templateLabel: string;
   submissionOptions: AuthoringSubmissionKindCapability[];
 }
 
-export interface AuthoringScorerLaneCapability
+export interface AuthoringSubmissionCapability
   extends AuthoringSubmissionKindCapability {
   metric: string;
   metricLabel: string;
   objective: OfficialScorerComparatorOutput;
+  templateId: string;
+  templateLabel: string;
   discoveryHints: OfficialScorerDiscoveryHints | null;
 }
 
@@ -99,7 +101,7 @@ export interface CatalogValidation {
   candidateValues: string[];
 }
 
-export interface OfficialScorerSubmissionMode {
+export interface OfficialScorerSubmissionTransport {
   submissionKind: OfficialScorerSubmissionKind;
   mount: ScoringMountConfig;
   guidance: OfficialScorerAuthoringGuidance;
@@ -120,7 +122,7 @@ export interface OfficialScorerCatalogEntry {
   };
   challengeSpecSupported: boolean;
   authoringSupported: boolean;
-  submissionModes: readonly OfficialScorerSubmissionMode[];
+  submissionTransports: readonly OfficialScorerSubmissionTransport[];
   supportedContractKindPairs?: readonly OfficialScorerContractKindPair[];
   defaultLimits: RunnerLimits;
 }
@@ -186,7 +188,7 @@ const officialScorerDiscoveryHintsSchema = z
   })
   .strict();
 
-const officialScorerSubmissionModeSchema = z
+const officialScorerSubmissionTransportSchema = z
   .object({
     submissionKind: officialScorerSubmissionKindSchema,
     mount: scoringMountConfigSchema,
@@ -212,7 +214,7 @@ const officialScorerCatalogEntrySchema = z
       .strict(),
     challengeSpecSupported: z.boolean(),
     authoringSupported: z.boolean(),
-    submissionModes: z.array(officialScorerSubmissionModeSchema).min(1),
+    submissionTransports: z.array(officialScorerSubmissionTransportSchema).min(1),
     supportedContractKindPairs: z
       .array(officialScorerContractKindPairSchema)
       .min(1)
@@ -239,6 +241,11 @@ const JSON_EXACT_MATCH_V1_MOUNT: ScoringMountConfig = {
 
 const OPAQUE_EXACT_MATCH_V1_MOUNT: ScoringMountConfig = {
   evaluationBundleName: "ground_truth",
+  submissionFileName: "submission",
+};
+
+const CODE_EXECUTION_V1_MOUNT: ScoringMountConfig = {
+  evaluationBundleName: "evaluation_bundle",
   submissionFileName: "submission",
 };
 
@@ -349,6 +356,28 @@ const STRUCTURED_RECORD_JSON_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance
     ],
   };
 
+const CODE_EXECUTION_PYTHON_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance =
+  {
+    summary:
+      "Run a solver Python script against a hidden deterministic test harness and score by pass rate.",
+    evaluationArtifactDescription:
+      "Upload a private harness bundle, typically a .zip file, that contains agora-harness.json plus the hidden test inputs and expected outputs.",
+    submissionDescription:
+      "Solvers submit one Python file whose extension and MIME type match the compiled opaque-file contract.",
+    dryRunDescription:
+      "Agora dry-runs the scorer with the hidden harness bundle plus a poster-supplied sample Python submission before publish.",
+    sampleSubmissionRequired: true,
+    useCases: [
+      "Code-generation or debugging challenges where solver Python scripts must pass a hidden deterministic test suite.",
+      "Single-file algorithm or data-processing tasks scored by how many hidden stdin/stdout cases pass.",
+    ],
+    followUpTopics: [
+      "Does the hidden harness bundle include agora-harness.json plus all test input and expected output files?",
+      "Which sample Python script proves the scorer and harness work before publish?",
+      "Should solver submissions stay single-file Python rather than notebooks or multi-file archives for this first slice?",
+    ],
+  };
+
 const RANKING_CSV_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
   summary:
     "Score a solver CSV ranking against a hidden benchmark ranking with a deterministic ranking metric.",
@@ -377,6 +406,13 @@ const DEFAULT_RUNNER_LIMITS: RunnerLimits = {
   timeoutMs: 600_000,
 };
 
+const CODE_EXECUTION_RUNNER_LIMITS: RunnerLimits = {
+  memory: "1g",
+  cpus: "1",
+  pids: 32,
+  timeoutMs: 120_000,
+};
+
 const OFFICIAL_TABLE_METRICS = [
   { id: "r2", label: "R2", comparator: "maximize" },
   { id: "rmse", label: "RMSE", comparator: "minimize" },
@@ -399,6 +435,14 @@ const OFFICIAL_STRUCTURED_RECORD_METRICS = [
   {
     id: "validation_score",
     label: "Validation Score",
+    comparator: "maximize",
+  },
+] as const satisfies readonly OfficialScorerMetricDefinition[];
+
+const OFFICIAL_CODE_EXECUTION_METRICS = [
+  {
+    id: "pass_rate",
+    label: "Pass Rate",
     comparator: "maximize",
   },
 ] as const satisfies readonly OfficialScorerMetricDefinition[];
@@ -441,7 +485,7 @@ export const OFFICIAL_SCORER_CATALOG = {
     },
     challengeSpecSupported: true,
     authoringSupported: true,
-    submissionModes: [
+    submissionTransports: [
       {
         submissionKind: "csv_table",
         mount: TABLE_METRIC_V1_MOUNT,
@@ -479,7 +523,7 @@ export const OFFICIAL_SCORER_CATALOG = {
     },
     challengeSpecSupported: true,
     authoringSupported: true,
-    submissionModes: [
+    submissionTransports: [
       {
         submissionKind: "csv_table",
         mount: TABLE_METRIC_V1_MOUNT,
@@ -518,7 +562,7 @@ export const OFFICIAL_SCORER_CATALOG = {
     },
     challengeSpecSupported: true,
     authoringSupported: true,
-    submissionModes: [
+    submissionTransports: [
       {
         submissionKind: "csv_table",
         mount: TABLE_METRIC_V1_MOUNT,
@@ -597,7 +641,7 @@ export const OFFICIAL_SCORER_CATALOG = {
     },
     challengeSpecSupported: true,
     authoringSupported: true,
-    submissionModes: [
+    submissionTransports: [
       {
         submissionKind: "json_file",
         mount: JSON_EXACT_MATCH_V1_MOUNT,
@@ -624,6 +668,52 @@ export const OFFICIAL_SCORER_CATALOG = {
       },
     ],
     defaultLimits: DEFAULT_RUNNER_LIMITS,
+  }),
+  official_code_execution_v1: defineOfficialScorerCatalogEntry({
+    id: "official_code_execution_v1",
+    label: "Official Code Execution V1",
+    scorerImageTag:
+      "ghcr.io/andymolecule/gems-code-executor:sha-b28d2742fcbb211385ea2167e341cb241d1899d7",
+    scorerImage:
+      "ghcr.io/andymolecule/gems-code-executor@sha256:6711c58ce51b5d70687c9b076ef486ed0d4d0a0c63f99042b7ac697b6ab525fb",
+    supportedMetrics: OFFICIAL_CODE_EXECUTION_METRICS,
+    supportedPolicies: {
+      coverage_policy: ["ignore", "reject"],
+      duplicate_id_policy: ["ignore", "reject"],
+      invalid_value_policy: ["ignore", "reject"],
+    },
+    challengeSpecSupported: true,
+    authoringSupported: true,
+    submissionTransports: [
+      {
+        submissionKind: "opaque_file",
+        mount: CODE_EXECUTION_V1_MOUNT,
+        guidance: CODE_EXECUTION_PYTHON_AUTHORING_GUIDANCE,
+        evaluatorArchetypeId: "bundle_or_code_judge",
+        discoveryHints: {
+          intentKeywords: [
+            "python",
+            "script",
+            "code",
+            "test",
+            "tests",
+            "pytest",
+            "stdin",
+            "stdout",
+            "pass rate",
+            "pass_rate",
+            "debug",
+          ],
+          artifactExtensions: [".zip", ".py"],
+          mimePrefixes: [
+            "application/zip",
+            "text/x-python",
+            "application/x-python-code",
+          ],
+        },
+      },
+    ],
+    defaultLimits: CODE_EXECUTION_RUNNER_LIMITS,
   }),
 } as const satisfies Record<string, OfficialScorerCatalogEntry>;
 
@@ -696,7 +786,9 @@ export function listAuthoringSupportedMetricIds(): string[] {
 export function listAuthoringSupportedSubmissionKinds(): OfficialScorerSubmissionKind[] {
   return Array.from(
     new Set(
-      listAuthoringScorerLaneCapabilities().map((lane) => lane.submissionKind),
+      listAuthoringSubmissionCapabilities().map(
+        (capability) => capability.submissionKind,
+      ),
     ),
   );
 }
@@ -707,67 +799,78 @@ function resolveEvaluatorArchetypeCapability(
   return archetypeId ? getEvaluatorArchetype(archetypeId) ?? null : null;
 }
 
-export function listAuthoringScorerLaneCapabilities(): AuthoringScorerLaneCapability[] {
+export function listAuthoringSubmissionCapabilities(): AuthoringSubmissionCapability[] {
   return listOfficialScorers()
     .filter(
       (scorer) => scorer.authoringSupported && scorer.challengeSpecSupported,
     )
     .flatMap((scorer) =>
       scorer.supportedMetrics.flatMap((metric) =>
-        scorer.submissionModes.map((mode) => ({
+        scorer.submissionTransports.map((transport) => ({
           templateId: scorer.id,
           templateLabel: scorer.label,
           metric: metric.id,
           metricLabel: metric.label,
           objective: metric.comparator,
-          submissionKind: mode.submissionKind,
+          submissionKind: transport.submissionKind,
           requiredExecutionFields: [
-            ...REQUIRED_EXECUTION_FIELDS_BY_SUBMISSION_KIND[mode.submissionKind],
+            ...REQUIRED_EXECUTION_FIELDS_BY_SUBMISSION_KIND[
+              transport.submissionKind
+            ],
           ],
-          guidance: mode.guidance,
+          guidance: transport.guidance,
           evaluatorArchetype: resolveEvaluatorArchetypeCapability(
-            mode.evaluatorArchetypeId,
+            transport.evaluatorArchetypeId,
           ),
-          discoveryHints: mode.discoveryHints ?? null,
+          discoveryHints: transport.discoveryHints ?? null,
         })),
       ),
     );
 }
 
-export function resolveAuthoringScorerLaneCapability(
+export function resolveAuthoringSubmissionCapability(
   metricId: string,
   submissionKind: OfficialScorerSubmissionKind,
-): AuthoringScorerLaneCapability | null {
+): AuthoringSubmissionCapability | null {
   return (
-    listAuthoringScorerLaneCapabilities().find(
-      (lane) =>
-        lane.metric === metricId && lane.submissionKind === submissionKind,
+    listAuthoringSubmissionCapabilities().find(
+      (capability) =>
+        capability.metric === metricId &&
+        capability.submissionKind === submissionKind,
     ) ?? null
   );
 }
 
 export function listAuthoringMetricCapabilities(): AuthoringMetricCapability[] {
   const groupedByMetric = new Map<string, AuthoringMetricCapability>();
-  for (const lane of listAuthoringScorerLaneCapabilities()) {
-    const existing = groupedByMetric.get(lane.metric);
+  for (const capability of listAuthoringSubmissionCapabilities()) {
+    const existing = groupedByMetric.get(capability.metric);
     const submissionOption = {
-      templateId: lane.templateId,
-      templateLabel: lane.templateLabel,
-      submissionKind: lane.submissionKind,
-      requiredExecutionFields: lane.requiredExecutionFields,
-      guidance: lane.guidance,
-      evaluatorArchetype: lane.evaluatorArchetype,
+      submissionKind: capability.submissionKind,
+      requiredExecutionFields: capability.requiredExecutionFields,
+      guidance: capability.guidance,
+      evaluatorArchetype: capability.evaluatorArchetype,
     };
 
     if (existing) {
+      if (
+        existing.templateId !== capability.templateId ||
+        existing.templateLabel !== capability.templateLabel
+      ) {
+        throw new Error(
+          `Official scorer registry is ambiguous for metric ${capability.metric}. Next step: make metric ids globally unique across templates.`,
+        );
+      }
       existing.submissionOptions.push(submissionOption);
       continue;
     }
 
-    groupedByMetric.set(lane.metric, {
-      metric: lane.metric,
-      label: lane.metricLabel,
-      objective: lane.objective,
+    groupedByMetric.set(capability.metric, {
+      metric: capability.metric,
+      label: capability.metricLabel,
+      objective: capability.objective,
+      templateId: capability.templateId,
+      templateLabel: capability.templateLabel,
       submissionOptions: [submissionOption],
     });
   }
@@ -799,24 +902,28 @@ export function resolveAuthoringSubmissionKindCapability(
   metricId: string,
   submissionKind: OfficialScorerSubmissionKind,
 ): AuthoringSubmissionKindCapability | null {
-  return resolveAuthoringScorerLaneCapability(metricId, submissionKind);
-}
-
-export function resolveOfficialScorerSubmissionMode(
-  templateId: string,
-  submissionKind: OfficialScorerSubmissionKind,
-): OfficialScorerSubmissionMode | null {
   return (
-    lookupOfficialScorer(templateId)?.submissionModes.find(
-      (mode) => mode.submissionKind === submissionKind,
+    resolveAuthoringMetricCapability(metricId)?.submissionOptions.find(
+      (option) => option.submissionKind === submissionKind,
     ) ?? null
   );
 }
 
-export function listOfficialScorerSubmissionModes(
+export function resolveOfficialScorerSubmissionTransport(
   templateId: string,
-): OfficialScorerSubmissionMode[] {
-  return [...(lookupOfficialScorer(templateId)?.submissionModes ?? [])];
+  submissionKind: OfficialScorerSubmissionKind,
+): OfficialScorerSubmissionTransport | null {
+  return (
+    lookupOfficialScorer(templateId)?.submissionTransports.find(
+      (transport) => transport.submissionKind === submissionKind,
+    ) ?? null
+  );
+}
+
+export function listOfficialScorerSubmissionTransports(
+  templateId: string,
+): OfficialScorerSubmissionTransport[] {
+  return [...(lookupOfficialScorer(templateId)?.submissionTransports ?? [])];
 }
 
 export function resolveOfficialScorerAuthoringGuidance(
@@ -824,8 +931,8 @@ export function resolveOfficialScorerAuthoringGuidance(
   submissionKind: OfficialScorerSubmissionKind,
 ): OfficialScorerAuthoringGuidance | null {
   return (
-    resolveOfficialScorerSubmissionMode(templateId, submissionKind)?.guidance ??
-    null
+    resolveOfficialScorerSubmissionTransport(templateId, submissionKind)
+      ?.guidance ?? null
   );
 }
 
@@ -870,8 +977,8 @@ export function resolveOfficialScorerLimits(
 export function listOfficialScorerSubmissionKinds(
   templateId: string,
 ): OfficialScorerSubmissionKind[] {
-  return listOfficialScorerSubmissionModes(templateId).map(
-    (mode) => mode.submissionKind,
+  return listOfficialScorerSubmissionTransports(templateId).map(
+    (transport) => transport.submissionKind,
   );
 }
 
@@ -885,9 +992,9 @@ export function listOfficialScorerContractKindPairs(
   if (scorer.supportedContractKindPairs?.length) {
     return [...scorer.supportedContractKindPairs];
   }
-  return scorer.submissionModes.map((mode) => ({
-    evaluationKind: mode.submissionKind,
-    submissionKind: mode.submissionKind,
+  return scorer.submissionTransports.map((transport) => ({
+    evaluationKind: transport.submissionKind,
+    submissionKind: transport.submissionKind,
   }));
 }
 
@@ -904,12 +1011,15 @@ export function resolveOfficialScorerMount(
     return null;
   }
 
-  const submissionMode = options.submissionKind
-    ? resolveOfficialScorerSubmissionMode(templateId, options.submissionKind)
-    : scorer.submissionModes.length === 1
-      ? (scorer.submissionModes[0] ?? null)
+  const submissionTransport = options.submissionKind
+    ? resolveOfficialScorerSubmissionTransport(
+        templateId,
+        options.submissionKind,
+      )
+    : scorer.submissionTransports.length === 1
+      ? (scorer.submissionTransports[0] ?? null)
       : null;
-  const mount = submissionMode?.mount ?? null;
+  const mount = submissionTransport?.mount ?? null;
   if (!mount) {
     return null;
   }
@@ -1111,33 +1221,15 @@ export function resolveTemplateForMetricAndSubmissionKind(
     challengeSpecSupported?: boolean;
   } = {},
 ): OfficialScorerCatalogEntry | null {
-  const matches = listOfficialScorers().filter((entry) => {
-    if (options.authoringSupported === true && !entry.authoringSupported) {
-      return false;
-    }
-    if (
-      options.challengeSpecSupported === true &&
-      !entry.challengeSpecSupported
-    ) {
-      return false;
-    }
-    if (
-      !entry.submissionModes.some(
-        (mode) => mode.submissionKind === submissionKind,
-      )
-    ) {
-      return false;
-    }
-    return entry.supportedMetrics.some((metric) => metric.id === metricId);
-  });
-
-  if (matches.length > 1) {
-    throw new Error(
-      `Official scorer registry is ambiguous for metric ${metricId} and submission kind ${submissionKind}. Next step: make the metric/submission-kind tuple unique across templates.`,
-    );
+  const scorer = resolveTemplateForMetric(metricId, options);
+  if (!scorer) {
+    return null;
   }
-
-  return matches.length === 1 ? (matches[0] ?? null) : null;
+  return scorer.submissionTransports.some(
+    (transport) => transport.submissionKind === submissionKind,
+  )
+    ? scorer
+    : null;
 }
 
 export function isOfficialScorerImage(image: string): boolean {

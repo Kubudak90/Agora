@@ -24,7 +24,7 @@ If this model is not explicit, the system drifts into:
 - inconsistent routing between legacy preset selection, execution-template
   resolution, and expert fallbacks
 - unclear reasoning about whether a challenge is invalid, incomplete, or just
-  mapped to the wrong scorer lane
+  mapped to the wrong scorer capability
 
 ## 1. Core Principle
 
@@ -346,7 +346,7 @@ Phase 1 scope:
 Rationale:
 
 - this proves the unified contract without speculative abstractions
-- `json_file` is the smallest real non-table lane that exercises the contract
+- `json_file` is the smallest real non-table transport that exercises the contract
   union end to end
 - `opaque_file` has no generic synthetic dry-run story, so standard authoring
   must require a poster-supplied sample submission artifact instead of
@@ -354,7 +354,7 @@ Rationale:
 
 Still deferred:
 
-- bundle/code judging beyond the currently supported official template lanes
+- bundle/code judging beyond the currently supported official scorer capabilities
 - any family that requires poster-supplied runtime code without a deterministic
   official scorer template
 
@@ -478,12 +478,11 @@ old family-era registry.
 
 The public API should expose a registry-backed capability view at
 `GET /api/authoring/capabilities` so agents can discover supported
-`metric + submission_kind` pairs, required execution fields, and scorer guidance
-before
-authoring.
+metrics, their resolved scorer capability, supported submission transports,
+required execution fields, and scorer guidance before authoring.
 
 That capability surface should remain descriptive, not prescriptive. It should
-help agents understand the current official scorer lanes without introducing a
+help agents understand the current official scorer capabilities without introducing a
 second routing model.
 
 Required capability payload shape:
@@ -491,10 +490,10 @@ Required capability payload shape:
 - `metric`
 - `label`
 - `objective`
+- `template_id`
+- `template_label`
 - `submission_options`
 - for each submission option:
-  - `template_id`
-  - `template_label`
   - `evaluator_archetype`
   - `submission_kind`
   - `required_fields`
@@ -518,7 +517,7 @@ Its job is not to choose execution secretly. Its job is to:
 
 - read the current official scorer registry metadata
 - inspect the current structured intent plus uploaded artifact hints
-- suggest the closest supported scorer lane
+- suggest the closest supported scorer capability and transport
 - produce clearer `awaiting_input` guidance when the caller has not yet supplied
   enough structured execution fields
 
@@ -534,17 +533,19 @@ Allowed behavior:
 
 - prefer a clearly implied non-CSV `submission_kind` over the legacy
   `csv_table` fallback when the caller omitted `submission_kind` and the current
-  metric plus artifact shape make the scorer lane unambiguous
-- suggest one or more registry-backed metric/submission-kind pairs in
+  metric plus artifact shape make the scorer transport unambiguous under the
+  resolved capability
+- suggest one or more registry-backed metric/submission-kind combinations in
   validation messages and candidate values
 - point the caller at likely follow-up topics derived from the chosen scorer
-  lane metadata
+  capability metadata
 
 This is still one model:
 
 - poster intent
 - internal scorer-intent hinting
-- `metric + submission_kind -> template`
+- `metric -> template`
+- `submission_kind` validated as a supported transport under that template
 - deterministic compile
 - dry-run
 - publish
@@ -689,7 +690,7 @@ Current standard-authoring examples:
 - scorer image: exact pinned digest from the same registry
 - `official_table_metric_v1` remains the canonical table example
 - `official_exact_match_v1` is the first non-table standard-authoring target
-- `official_ranking_metric_v1` is the first expanded official ranking lane and
+- `official_ranking_metric_v1` is the first expanded official ranking capability and
   currently owns `ndcg` for CSV ranking submissions
 
 Other scorer containers may still exist in the repository as experiments or
@@ -1014,24 +1015,45 @@ The V1 scorer contract is fixed and deterministic per supported family.
 - execute the template-defined deterministic comparison for the chosen metric
 - interpret the result using one comparator
 
-Current official JSON lanes include:
+Current official JSON capabilities include:
 
 - `exact_match` with a hidden reference JSON artifact
 - `validation_score` with a hidden JSON rubric or validation contract
 
-For the current structured-record validation lane, the hidden rubric contract is
+For the current structured-record validation capability, the hidden rubric contract is
 intentionally narrow. The supported keys are:
 
 - `required_fields` or legacy alias `required_sections`
 - `non_empty_array_fields`
 - `allowed_string_values`
 
-Dry-run remains family-specific inside `json_file`:
+Dry-run remains capability-specific inside `json_file`:
 
-- exact-match JSON lanes may use an exact-copy synthetic submission derived from
+- exact-match JSON capabilities may use an exact-copy synthetic submission derived from
   the hidden reference artifact
-- structured-record validation lanes must derive a deterministic sample JSON
+- structured-record validation capabilities must derive a deterministic sample JSON
   submission from the hidden rubric rather than echoing the rubric itself
+
+Current official opaque-file capabilities include:
+
+- `exact_match` with a hidden private reference artifact and a poster-supplied
+  sample submission artifact
+- `pass_rate` with a hidden execution harness bundle and a poster-supplied
+  sample Python submission artifact
+
+For the first execution scorer slice, Agora should stay narrow:
+
+- one official template: `official_code_execution_v1`
+- one metric: `pass_rate`
+- one solver artifact shape: single-file Python submitted as `opaque_file`
+- one hidden evaluation artifact shape: an opaque harness bundle, typically
+  `.zip`
+- one dry-run strategy: execute the poster-supplied sample submission against
+  the hidden harness bundle and require success before publish
+
+Do not add a new public `python_script` submission kind for this slice. The
+language/runtime contract belongs to the scorer template and harness manifest,
+not to the transport enum.
 
 The poster chooses only:
 

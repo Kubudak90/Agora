@@ -194,13 +194,14 @@ Compiler guidance rule:
 
 - the compiler may use official scorer registry metadata to produce clearer
   missing-field and unsupported-pair messages
-- that guidance is derived from the resolved scorer lane
+- that guidance is derived from the resolved scorer capability
 - the compiler may also use registry-backed scorer-intent hints to prefer an
-  obviously implied submission kind or to suggest likely supported lanes when
-  metric/submission-kind input is still missing
+  obviously implied submission kind or to suggest likely supported transports
+  when metric/submission-kind input is still missing
 - the IR does not persist a separate `evaluation_mode`, `scoring_family`, or
   other public classification enum
-- routing still comes from the resolved `metric + submission_kind -> template`
+- routing still comes from the resolved `metric -> template`, with
+  `submission_kind` validated under that template
 
 ## Bottom Line
 

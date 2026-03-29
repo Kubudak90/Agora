@@ -1,19 +1,19 @@
 import {
   type AuthoringArtifactOutput,
-  type AuthoringScorerLaneCapability,
+  type AuthoringSubmissionCapability,
   type OfficialScorerSubmissionKind,
-  listAuthoringScorerLaneCapabilities,
+  listAuthoringSubmissionCapabilities,
   listAuthoringSubmissionKindsForMetric,
 } from "@agora/common";
 
-interface ScoringIntentLaneMatch extends AuthoringScorerLaneCapability {
+interface ScoringIntentCapabilityMatch extends AuthoringSubmissionCapability {
   score: number;
 }
 
 export interface ScoringIntentHints {
   suggestedMetric: string | null;
   suggestedSubmissionKind: OfficialScorerSubmissionKind | null;
-  suggestedLane: ScoringIntentLaneMatch | null;
+  suggestedCapability: ScoringIntentCapabilityMatch | null;
   followUpTopics: string[];
 }
 
@@ -52,13 +52,13 @@ function extractArtifactExtension(fileName?: string | null) {
   return normalized.slice(lastDot);
 }
 
-function scoreLaneMatch(input: {
-  lane: AuthoringScorerLaneCapability;
+function scoreCapabilityMatch(input: {
+  capability: AuthoringSubmissionCapability;
   intentText: string;
   artifacts: AuthoringArtifactOutput[];
   hasSampleSubmissionArtifact: boolean;
 }) {
-  const hints = input.lane.discoveryHints;
+  const hints = input.capability.discoveryHints;
   let score = 0;
 
   if (hints) {
@@ -94,19 +94,22 @@ function scoreLaneMatch(input: {
     }
   }
 
-  if (input.lane.submissionKind === "opaque_file" && input.hasSampleSubmissionArtifact) {
+  if (
+    input.capability.submissionKind === "opaque_file" &&
+    input.hasSampleSubmissionArtifact
+  ) {
     score += 5;
   }
 
   return score;
 }
 
-function sortLaneMatches(matches: ScoringIntentLaneMatch[]) {
+function sortCapabilityMatches(matches: ScoringIntentCapabilityMatch[]) {
   return [...matches].sort((left, right) => right.score - left.score);
 }
 
-function resolveStrongestLane(matches: ScoringIntentLaneMatch[]) {
-  const [best, nextBest] = sortLaneMatches(matches);
+function resolveStrongestCapability(matches: ScoringIntentCapabilityMatch[]) {
+  const [best, nextBest] = sortCapabilityMatches(matches);
   if (!best) {
     return null;
   }
@@ -152,21 +155,22 @@ export function buildScoringIntentHints(input: {
   const hasSampleSubmissionArtifact =
     typeof input.sampleSubmissionArtifactId === "string" &&
     input.sampleSubmissionArtifactId.trim().length > 0;
-  const candidateLanes = listAuthoringScorerLaneCapabilities().filter((lane) =>
-    input.metric ? lane.metric === input.metric : true,
+  const candidateCapabilities = listAuthoringSubmissionCapabilities().filter(
+    (capability) => (input.metric ? capability.metric === input.metric : true),
   );
-  const scoredLanes = candidateLanes.map((lane) => ({
-    ...lane,
-    score: scoreLaneMatch({
-      lane,
+  const scoredCapabilities = candidateCapabilities.map((capability) => ({
+    ...capability,
+    score: scoreCapabilityMatch({
+      capability,
       intentText,
       artifacts: input.uploadedArtifacts,
       hasSampleSubmissionArtifact,
     }),
   }));
 
-  const suggestedLane = resolveStrongestLane(scoredLanes);
-  const followUpTopics = suggestedLane?.guidance.followUpTopics.slice(0, 3) ?? [];
+  const suggestedCapability = resolveStrongestCapability(scoredCapabilities);
+  const followUpTopics =
+    suggestedCapability?.guidance.followUpTopics.slice(0, 3) ?? [];
   const submissionKindsForMetric = input.metric
     ? listAuthoringSubmissionKindsForMetric(input.metric)
     : [];
@@ -175,14 +179,14 @@ export function buildScoringIntentHints(input: {
       ? null
       : input.metric && submissionKindsForMetric.length === 1
         ? (submissionKindsForMetric[0] ?? null)
-        : input.metric && suggestedLane?.metric === input.metric
-          ? suggestedLane.submissionKind
+        : input.metric && suggestedCapability?.metric === input.metric
+          ? suggestedCapability.submissionKind
           : null;
 
   return {
-    suggestedMetric: input.metric ? null : suggestedLane?.metric ?? null,
+    suggestedMetric: input.metric ? null : suggestedCapability?.metric ?? null,
     suggestedSubmissionKind,
-    suggestedLane,
+    suggestedCapability,
     followUpTopics,
   };
 }

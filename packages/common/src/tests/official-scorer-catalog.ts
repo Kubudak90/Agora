@@ -17,6 +17,7 @@ import {
   resolveOfficialScorerImageTag,
   resolveOfficialScorerLimits,
   resolveOfficialScorerMount,
+  resolveAuthoringMetricCapability,
   resolveAuthoringSubmissionKindCapability,
   resolveTemplateForMetric,
   resolveTemplateForMetricAndSubmissionKind,
@@ -88,6 +89,23 @@ assert.deepEqual(
     submissionFileName: "submission.json",
   },
 );
+assert.deepEqual(
+  resolveOfficialScorerMount("official_code_execution_v1", {
+    submissionKind: "opaque_file",
+    evaluationContract: createOpaqueFileEvaluationContract({
+      extension: ".zip",
+      mime: "application/zip",
+    }),
+    submissionContract: createOpaqueFileSubmissionContract({
+      extension: ".py",
+      mime: "text/x-python",
+    }),
+  }),
+  {
+    evaluationBundleName: "evaluation_bundle.zip",
+    submissionFileName: "submission.py",
+  },
+);
 assert.ok(
   resolveOfficialScorerLimits("official_table_metric_v1"),
   "official table template should define runner limits",
@@ -97,6 +115,7 @@ assert.deepEqual(listOfficialScorerTemplateIds(), [
   "official_ranking_metric_v1",
   "official_exact_match_v1",
   "official_structured_record_v1",
+  "official_code_execution_v1",
 ]);
 assert.deepEqual(listAuthoringSupportedMetricIds(), [
   "r2",
@@ -109,6 +128,7 @@ assert.deepEqual(listAuthoringSupportedMetricIds(), [
   "ndcg",
   "exact_match",
   "validation_score",
+  "pass_rate",
 ]);
 assert.deepEqual(listAuthoringSupportedSubmissionKinds(), [
   "csv_table",
@@ -121,13 +141,11 @@ const rmseCapability = authoringCapabilities.find(
 );
 assert.deepEqual(
   rmseCapability?.submissionOptions.map((option) => ({
-    templateId: option.templateId,
     submissionKind: option.submissionKind,
     requiredExecutionFields: option.requiredExecutionFields,
   })),
   [
     {
-      templateId: "official_table_metric_v1",
       submissionKind: "csv_table",
       requiredExecutionFields: [
         "metric",
@@ -141,6 +159,8 @@ assert.deepEqual(
     },
   ],
 );
+assert.equal(rmseCapability?.templateId, "official_table_metric_v1");
+assert.equal(rmseCapability?.templateLabel, "Official Table Metric V1");
 assert.equal(
   rmseCapability?.submissionOptions[0]?.guidance.summary,
   "Score a solver CSV table against a hidden evaluation table with a deterministic metric.",
@@ -158,18 +178,16 @@ const ndcgCapability = authoringCapabilities.find(
 );
 assert.deepEqual(
   ndcgCapability?.submissionOptions.map((option) => ({
-    templateId: option.templateId,
-    templateLabel: option.templateLabel,
     submissionKind: option.submissionKind,
   })),
   [
     {
-      templateId: "official_ranking_metric_v1",
-      templateLabel: "Official Ranking Metric V1",
       submissionKind: "csv_table",
     },
   ],
 );
+assert.equal(ndcgCapability?.templateId, "official_ranking_metric_v1");
+assert.equal(ndcgCapability?.templateLabel, "Official Ranking Metric V1");
 assert.equal(
   ndcgCapability?.submissionOptions[0]?.guidance.followUpTopics[0],
   "Which column uniquely identifies each ranked item?",
@@ -179,13 +197,11 @@ const exactMatchCapability = authoringCapabilities.find(
 );
 assert.deepEqual(
   exactMatchCapability?.submissionOptions.map((option) => ({
-    templateId: option.templateId,
     submissionKind: option.submissionKind,
     requiredExecutionFields: option.requiredExecutionFields,
   })),
   [
     {
-      templateId: "official_exact_match_v1",
       submissionKind: "csv_table",
       requiredExecutionFields: [
         "metric",
@@ -198,7 +214,6 @@ assert.deepEqual(
       ],
     },
     {
-      templateId: "official_exact_match_v1",
       submissionKind: "json_file",
       requiredExecutionFields: [
         "metric",
@@ -207,7 +222,6 @@ assert.deepEqual(
       ],
     },
     {
-      templateId: "official_exact_match_v1",
       submissionKind: "opaque_file",
       requiredExecutionFields: [
         "metric",
@@ -218,6 +232,8 @@ assert.deepEqual(
     },
   ],
 );
+assert.equal(exactMatchCapability?.templateId, "official_exact_match_v1");
+assert.equal(exactMatchCapability?.templateLabel, "Official Exact Match V1");
 assert.equal(
   exactMatchCapability?.submissionOptions[1]?.guidance.evaluationArtifactDescription,
   "Upload the hidden reference JSON artifact that submissions will be compared against.",
@@ -231,15 +247,11 @@ const structuredRecordCapability = authoringCapabilities.find(
 );
 assert.deepEqual(
   structuredRecordCapability?.submissionOptions.map((option) => ({
-    templateId: option.templateId,
-    templateLabel: option.templateLabel,
     submissionKind: option.submissionKind,
     requiredExecutionFields: option.requiredExecutionFields,
   })),
   [
     {
-      templateId: "official_structured_record_v1",
-      templateLabel: "Official Structured Record V1",
       submissionKind: "json_file",
       requiredExecutionFields: [
         "metric",
@@ -250,6 +262,14 @@ assert.deepEqual(
   ],
 );
 assert.equal(
+  structuredRecordCapability?.templateId,
+  "official_structured_record_v1",
+);
+assert.equal(
+  structuredRecordCapability?.templateLabel,
+  "Official Structured Record V1",
+);
+assert.equal(
   structuredRecordCapability?.submissionOptions[0]?.guidance.summary,
   "Validate a structured JSON submission against a deterministic JSON scoring contract.",
 );
@@ -257,10 +277,43 @@ assert.equal(
   structuredRecordCapability?.submissionOptions[0]?.evaluatorArchetype?.id,
   "structured_record_score",
 );
+const passRateCapability = authoringCapabilities.find(
+  (capability) => capability.metric === "pass_rate",
+);
+assert.deepEqual(
+  passRateCapability?.submissionOptions.map((option) => ({
+    submissionKind: option.submissionKind,
+    requiredExecutionFields: option.requiredExecutionFields,
+  })),
+  [
+    {
+      submissionKind: "opaque_file",
+      requiredExecutionFields: [
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+        "sample_submission_artifact_id",
+      ],
+    },
+  ],
+);
+assert.equal(passRateCapability?.templateId, "official_code_execution_v1");
+assert.equal(passRateCapability?.templateLabel, "Official Code Execution V1");
+assert.equal(
+  passRateCapability?.submissionOptions[0]?.guidance.summary,
+  "Run a solver Python script against a hidden deterministic test harness and score by pass rate.",
+);
+assert.equal(
+  passRateCapability?.submissionOptions[0]?.evaluatorArchetype?.id,
+  "bundle_or_code_judge",
+);
 assert.deepEqual(listAuthoringSubmissionKindsForMetric("rmse"), ["csv_table"]);
 assert.deepEqual(listAuthoringSubmissionKindsForMetric("ndcg"), ["csv_table"]);
 assert.deepEqual(listAuthoringSubmissionKindsForMetric("validation_score"), [
   "json_file",
+]);
+assert.deepEqual(listAuthoringSubmissionKindsForMetric("pass_rate"), [
+  "opaque_file",
 ]);
 assert.equal(
   resolveAuthoringSubmissionKindCapability("exact_match", "opaque_file")
@@ -268,13 +321,16 @@ assert.equal(
   "Agora dry-runs the scorer with the hidden evaluation artifact plus a poster-supplied sample submission file before publish.",
 );
 assert.equal(
-  resolveAuthoringSubmissionKindCapability("validation_score", "json_file")
-    ?.templateId,
+  resolveAuthoringMetricCapability("validation_score")?.templateId,
   "official_structured_record_v1",
 );
 assert.equal(
-  resolveAuthoringSubmissionKindCapability("ndcg", "csv_table")?.templateId,
+  resolveAuthoringMetricCapability("ndcg")?.templateId,
   "official_ranking_metric_v1",
+);
+assert.equal(
+  resolveAuthoringMetricCapability("pass_rate")?.templateId,
+  "official_code_execution_v1",
 );
 assert.deepEqual(
   listOfficialScorerContractKindPairs("official_exact_match_v1"),
@@ -293,6 +349,15 @@ assert.deepEqual(
     },
   ],
 );
+assert.deepEqual(
+  listOfficialScorerContractKindPairs("official_code_execution_v1"),
+  [
+    {
+      evaluationKind: "opaque_file",
+      submissionKind: "opaque_file",
+    },
+  ],
+);
 assert.deepEqual(listSupportedMetricIds(), [
   "r2",
   "rmse",
@@ -304,6 +369,7 @@ assert.deepEqual(listSupportedMetricIds(), [
   "ndcg",
   "exact_match",
   "validation_score",
+  "pass_rate",
 ]);
 assert.equal(
   validateOfficialScorerMetric("official_table_metric_v1", "r2"),
@@ -328,6 +394,10 @@ assert.equal(
 );
 assert.equal(
   deriveOfficialScorerComparator("official_ranking_metric_v1", "ndcg"),
+  "maximize",
+);
+assert.equal(
+  deriveOfficialScorerComparator("official_code_execution_v1", "pass_rate"),
   "maximize",
 );
 assert.equal(
@@ -359,6 +429,13 @@ assert.equal(
   "official_structured_record_v1",
 );
 assert.equal(
+  resolveTemplateForMetric("pass_rate", {
+    authoringSupported: true,
+    challengeSpecSupported: true,
+  })?.id,
+  "official_code_execution_v1",
+);
+assert.equal(
   resolveTemplateForMetricAndSubmissionKind("ndcg", "csv_table", {
     authoringSupported: true,
     challengeSpecSupported: true,
@@ -382,6 +459,13 @@ assert.equal(
     },
   )?.id,
   "official_structured_record_v1",
+);
+assert.equal(
+  resolveTemplateForMetricAndSubmissionKind("pass_rate", "opaque_file", {
+    authoringSupported: true,
+    challengeSpecSupported: true,
+  })?.id,
+  "official_code_execution_v1",
 );
 assert.equal(
   resolveTemplateForMetricAndSubmissionKind("rmse", "json_file", {
@@ -414,6 +498,17 @@ assert.deepEqual(
   {
     valid: true,
     candidateValues: ["json_file -> json_file"],
+  },
+);
+assert.deepEqual(
+  validateOfficialScorerContractKindsStructured(
+    "official_code_execution_v1",
+    "opaque_file",
+    "opaque_file",
+  ),
+  {
+    valid: true,
+    candidateValues: ["opaque_file -> opaque_file"],
   },
 );
 assert.deepEqual(

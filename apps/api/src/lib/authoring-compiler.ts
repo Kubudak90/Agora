@@ -20,12 +20,13 @@ import {
   listAuthoringSupportedMetricIds,
   listAuthoringSupportedSubmissionKinds,
   listAuthoringSubmissionKindsForMetric,
+  resolveAuthoringMetricCapability,
   readApiServerRuntimeConfig,
   readAuthoringCompilerRuntimeConfig,
   resolveAuthoringSubmissionKindCapability,
   resolveDefaultSubmissionPrivacyMode,
   resolvePinnedOfficialScorerImage,
-  resolveTemplateForMetricAndSubmissionKind,
+  resolveTemplateForMetric,
   trustedChallengeSpecSchemaForChain,
 } from "@agora/common";
 import type { getText } from "@agora/ipfs";
@@ -198,15 +199,15 @@ function buildMissingMetricMessage(input: {
   suggestedSubmissionKind: string | null;
   followUpTopics: string[];
 }) {
-  const laneSummary =
+  const capabilitySummary =
     input.suggestedMetric && input.suggestedSubmissionKind
-      ? ` Based on the current prompt and uploaded artifacts, ${input.suggestedMetric} with ${input.suggestedSubmissionKind} looks like the closest supported official scorer lane.`
+      ? ` Based on the current prompt and uploaded artifacts, ${input.suggestedMetric} with ${input.suggestedSubmissionKind} looks like the closest supported official scorer capability and transport.`
       : "";
   const followUpSummary =
     input.followUpTopics.length > 0
       ? ` Follow-up topics: ${input.followUpTopics.join("; ")}.`
       : "";
-  return `Agora still needs the scoring metric before it can continue.${laneSummary}${followUpSummary} Next step: provide the metric and retry.`;
+  return `Agora still needs the scoring metric before it can continue.${capabilitySummary}${followUpSummary} Next step: provide the metric and retry.`;
 }
 
 function buildDeterministicProposal(input: {
@@ -262,7 +263,8 @@ function buildDeterministicProposal(input: {
       code: "AUTHORING_INPUT_REQUIRED",
       message: buildMissingMetricMessage({
         suggestedMetric: scoringIntentHints.suggestedMetric,
-        suggestedSubmissionKind: scoringIntentHints.suggestedLane?.submissionKind ?? null,
+        suggestedSubmissionKind:
+          scoringIntentHints.suggestedCapability?.submissionKind ?? null,
         followUpTopics: scoringIntentHints.followUpTopics,
       }),
       nextAction: "provide the metric and retry.",
@@ -278,15 +280,32 @@ function buildDeterministicProposal(input: {
     });
   }
 
-  const template = resolveTemplateForMetricAndSubmissionKind(
-    metric,
-    submissionKind,
-    {
+  const metricCapability = resolveAuthoringMetricCapability(metric);
+  const template =
+    resolveTemplateForMetric(metric, {
       authoringSupported: true,
       challengeSpecSupported: true,
-    },
+    }) ?? null;
+  const submissionKindCapability = resolveAuthoringSubmissionKindCapability(
+    metric,
+    submissionKind,
   );
   if (!template) {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_INPUT_REQUIRED",
+      message:
+        "Agora could not resolve an official scorer capability for the selected metric. Next step: choose a supported metric and retry.",
+      nextAction: "choose a supported metric and retry.",
+      blockingLayer: "input",
+      field: "metric",
+      missingFields: ["metric"],
+      candidateValues: candidateMetricValues,
+      reasonCodes: ["unsupported_metric_definition"],
+      warnings: [],
+    });
+  }
+  if (!metricCapability || !submissionKindCapability) {
     const metricScopedSubmissionKinds =
       listAuthoringSubmissionKindsForMetric(metric);
     return stepFailure({
@@ -309,10 +328,6 @@ function buildDeterministicProposal(input: {
       warnings: [],
     });
   }
-  const submissionKindCapability = resolveAuthoringSubmissionKindCapability(
-    metric,
-    submissionKind,
-  );
 
   const comparator = deriveOfficialScorerComparator(template.id, metric);
   if (!comparator) {
@@ -684,15 +699,18 @@ function buildAuthoringIrFromFailure(input: {
     normalizeSubmissionKind(input.submissionKindOverride) ??
     scoringIntentHints.suggestedSubmissionKind;
   const retainedTemplate = retainedMetric
-    ? (resolveTemplateForMetricAndSubmissionKind(
-        retainedMetric,
-        retainedSubmissionKind ?? "csv_table",
-        {
-          authoringSupported: true,
-          challengeSpecSupported: true,
-        },
-      )?.id ?? null)
+    ? (resolveTemplateForMetric(retainedMetric, {
+        authoringSupported: true,
+        challengeSpecSupported: true,
+      })?.id ?? null)
     : null;
+  const retainedSubmissionKindSupported =
+    retainedMetric && retainedSubmissionKind
+      ? resolveAuthoringSubmissionKindCapability(
+          retainedMetric,
+          retainedSubmissionKind,
+        ) !== null
+      : false;
 
   return buildAuthoringIr({
     intent: sanitizeIntentForAuthoringIr(input.intent),
@@ -703,12 +721,16 @@ function buildAuthoringIrFromFailure(input: {
           rejectionReasons: input.failure.reasonCodes,
         }
       : {
-          submissionKind: retainedSubmissionKind,
-          template: retainedTemplate,
+          submissionKind: retainedSubmissionKindSupported
+            ? retainedSubmissionKind
+            : null,
+          template: retainedSubmissionKindSupported ? retainedTemplate : null,
           metric: retainedMetric || null,
           evaluationArtifactId: selectedEvaluationArtifactId,
           sampleSubmissionArtifactId: selectedSampleSubmissionArtifactId,
-          evaluationContractKind: retainedSubmissionKind,
+          evaluationContractKind: retainedSubmissionKindSupported
+            ? retainedSubmissionKind
+            : null,
           evaluationIdColumn: input.evaluationIdColumnOverride ?? null,
           evaluationValueColumn: input.evaluationValueColumnOverride ?? null,
           submissionIdColumn: input.submissionIdColumnOverride ?? null,

@@ -57,10 +57,10 @@ const capabilities = authoringCapabilitiesSchema.parse({
       metric: "ndcg",
       label: "NDCG",
       objective: "maximize",
+      template_id: "official_ranking_metric_v1",
+      template_label: "Official Ranking Metric V1",
       submission_options: [
         {
-          template_id: "official_ranking_metric_v1",
-          template_label: "Official Ranking Metric V1",
           evaluator_archetype: {
             id: "structured_table_score",
             label: "Structured Table Score",
@@ -99,7 +99,7 @@ const capabilities = authoringCapabilitiesSchema.parse({
     },
   ],
 });
-assert.equal(capabilities.metrics[0]?.submission_options[0]?.template_id, "official_ranking_metric_v1");
+assert.equal(capabilities.metrics[0]?.template_id, "official_ranking_metric_v1");
 
 const transportDomainPatch = patchAuthoringSessionRequestSchema.parse({
   intent: {

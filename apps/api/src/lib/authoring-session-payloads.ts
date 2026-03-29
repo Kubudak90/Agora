@@ -615,9 +615,9 @@ export function buildAuthoringCapabilitiesPayload() {
         metric: capability.metric,
         label: capability.label,
         objective: capability.objective,
+        template_id: capability.templateId,
+        template_label: capability.templateLabel,
         submission_options: capability.submissionOptions.map((option) => ({
-          template_id: option.templateId,
-          template_label: option.templateLabel,
           evaluator_archetype: option.evaluatorArchetype
             ? {
                 id: option.evaluatorArchetype.id,

@@ -1,0 +1,18 @@
+{
+  "version": "v1",
+  "language": "python",
+  "timeout_ms": 2000,
+  "strip_trailing_whitespace": true,
+  "tests": [
+    {
+      "name": "echo-alpha",
+      "stdin_path": "tests/input_01.txt",
+      "expected_stdout_path": "tests/output_01.txt"
+    },
+    {
+      "name": "echo-beta",
+      "stdin_path": "tests/input_02.txt",
+      "expected_stdout_path": "tests/output_02.txt"
+    }
+  ]
+}

@@ -1873,8 +1873,6 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
         AuthoringSubmissionKindCapability: {
           type: "object",
           properties: {
-            template_id: { type: "string" },
-            template_label: { type: "string" },
             evaluator_archetype: {
               anyOf: [
                 { $ref: "#/components/schemas/AuthoringEvaluatorArchetype" },
@@ -1896,8 +1894,6 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
             },
           },
           required: [
-            "template_id",
-            "template_label",
             "evaluator_archetype",
             "submission_kind",
             "required_fields",
@@ -1910,6 +1906,8 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
             metric: { type: "string" },
             label: { type: "string" },
             objective: { type: "string", enum: ["maximize", "minimize"] },
+            template_id: { type: "string" },
+            template_label: { type: "string" },
             submission_options: {
               type: "array",
               items: {
@@ -1917,7 +1915,14 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
               },
             },
           },
-          required: ["metric", "label", "objective", "submission_options"],
+          required: [
+            "metric",
+            "label",
+            "objective",
+            "template_id",
+            "template_label",
+            "submission_options",
+          ],
         },
         AuthoringSessionExecutionInput: {
           type: "object",
