@@ -673,9 +673,9 @@ export const OFFICIAL_SCORER_CATALOG = {
     id: "official_code_execution_v1",
     label: "Official Code Execution V1",
     scorerImageTag:
-      "ghcr.io/andymolecule/gems-code-executor:sha-0000000000000000000000000000000000000000",
+      "ghcr.io/andymolecule/gems-code-executor:sha-b28d2742fcbb211385ea2167e341cb241d1899d7",
     scorerImage:
-      "ghcr.io/andymolecule/gems-code-executor@sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "ghcr.io/andymolecule/gems-code-executor@sha256:6711c58ce51b5d70687c9b076ef486ed0d4d0a0c63f99042b7ac697b6ab525fb",
     supportedMetrics: OFFICIAL_CODE_EXECUTION_METRICS,
     supportedPolicies: {
       coverage_policy: ["ignore", "reject"],
