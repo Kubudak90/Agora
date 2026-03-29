@@ -175,6 +175,23 @@ function getScorerTransparencyInfo(value: string | null | undefined): ScorerTran
       ],
     };
   }
+  if (ref.includes("gems-code-executor")) {
+    return {
+      label: "Gems Code Executor",
+      summary:
+        "Runs a submitted Python script against a hidden deterministic harness bundle and scores by pass rate.",
+      details: [
+        "Requires an opaque-file Python submission and a hidden .zip harness bundle.",
+        "Loads agora-harness.json from the bundle and executes the script once per declared test case.",
+        "Enforces per-test timeouts and compares normalized stdout against the expected output.",
+        "Writes deterministic JSON score output with tests passed and tests total for reproducible replay.",
+      ],
+      sourceLinks: [
+        { label: "score.py", href: "https://github.com/andymolecule/Agora/blob/main/containers/gems-code-executor/score.py" },
+        { label: "Dockerfile", href: "https://github.com/andymolecule/Agora/blob/main/containers/gems-code-executor/Dockerfile" },
+      ],
+    };
+  }
   if (ref.includes("gems-generated-scorer")) {
     return {
       label: "Gems Generated Scorer",

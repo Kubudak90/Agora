@@ -90,4 +90,30 @@ assert.equal(opaqueRuntime.evaluation_contract?.kind, "opaque_file");
 assert.equal(opaqueRuntime.mount.evaluation_bundle_name, "ground_truth.txt");
 assert.equal(opaqueRuntime.mount.submission_file_name, "submission.py");
 
+const codeExecutionRuntime = buildScorerRuntimeConfig({
+  template: "official_code_execution_v1",
+  metric: "pass_rate",
+  mount: {
+    evaluationBundleName: "evaluation_bundle.zip",
+    submissionFileName: "submission.py",
+  },
+  submissionContract: createOpaqueFileSubmissionContract({
+    extension: ".py",
+    mime: "text/x-python",
+  }),
+  evaluationContract: createOpaqueFileEvaluationContract({
+    extension: ".zip",
+    mime: "application/zip",
+  }),
+});
+assert.equal(codeExecutionRuntime.template, "official_code_execution_v1");
+assert.equal(codeExecutionRuntime.metric, "pass_rate");
+assert.equal(codeExecutionRuntime.submission_contract?.kind, "opaque_file");
+assert.equal(codeExecutionRuntime.evaluation_contract?.kind, "opaque_file");
+assert.equal(
+  codeExecutionRuntime.mount.evaluation_bundle_name,
+  "evaluation_bundle.zip",
+);
+assert.equal(codeExecutionRuntime.mount.submission_file_name, "submission.py");
+
 console.log("scorer runtime tests passed");

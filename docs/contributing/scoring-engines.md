@@ -67,12 +67,13 @@ Use this when you need a new official scoring method that Agora will ship and su
 Each catalog entry owns:
 
 - template id
+- versioned scorer capability family
 - container image
 - runner limits
 - supported metrics
 - allowed policies
 - compatible evaluation/submission contract-kind pairs
-- submission-kind runtime mounts
+- transport support per submission kind
 - non-routing authoring guidance strings for agents and UI copy
 - official release-platform contract (`linux/amd64` and `linux/arm64`)
 
@@ -98,15 +99,16 @@ That means the catalog entry shape must be explicit and validated in
 Each official scorer entry should define exactly:
 
 - template id
+- capability family version
 - pinned image digest and release tag
 - supported metrics
 - supported submission kinds
 - compatible evaluation/submission contract-kind pairs
-- mount defaults per submission kind
+- mount defaults per supported transport
 - runner limits
 - authoring support flags
 - human guidance metadata for each supported submission kind
-- optional evaluator archetype metadata per submission mode
+- optional evaluator archetype metadata per supported transport
 - optional scorer discovery metadata for internal authoring assistance
 
 Human guidance metadata is descriptive only. It exists so agents and UI copy can
@@ -116,23 +118,23 @@ explain:
 - what solvers submit
 - what dry-run will do
 - whether a sample submission is required
-- which common use cases this scorer lane fits
+- which common use cases this scorer capability fits
 - which follow-up topics a poster will likely need to clarify
 
 It must not become a second routing surface.
 
-Every official lane must also make its dry-run contract explicit. Registry
-metadata and scorer behavior must agree on whether the lane uses:
+Every official capability must also make its dry-run contract explicit. Registry
+metadata and scorer behavior must agree on whether the capability uses:
 
 - a synthetic submission derived from hidden evaluation data
 - a rubric-derived synthetic submission for structured validation
 - or a poster-supplied sample submission artifact
 
-Do not rely on vague “JSON support” or “opaque support” labels alone. The lane
+Do not rely on vague “JSON support” or “opaque support” labels alone. The capability
 must define the exact deterministic dry-run strategy that gets a session to
 `ready`.
 
-For the current structured-record validation lane, keep the rubric contract
+For the current structured-record validation capability, keep the rubric contract
 explicit and narrow:
 
 - `required_fields` or legacy alias `required_sections`
@@ -142,12 +144,24 @@ explicit and narrow:
 If the scorer grows beyond that, update the shared rubric schema in
 `@agora/common` and the scorer runtime together.
 
+For execution-judge capabilities, keep the first slice equally narrow:
+
+- one official template version at a time
+- one runtime/language contract at a time
+- one explicit dry-run strategy, usually a poster-supplied sample submission
+- one explicit harness-bundle format
+
+For example, `official_code_execution_v1` should not try to cover Python,
+JavaScript, notebooks, and archives all at once. Start with one Python
+single-file harness contract, ship it, then widen later if the scorer and
+registry contract remain clean.
+
 Do not add a public `evaluation_mode` enum or a parallel authoring classifier.
-Routing stays:
+Standard authoring resolves the scorer capability family from the metric first,
+then validates that the requested `submission_kind` is one of the transports
+the resolved family supports.
 
-- `metric + submission_kind -> template`
-
-The guidance strings help explain the scorer lane. They do not choose it.
+The guidance strings help explain the scorer capability. They do not choose it.
 
 Internal authoring assistance may read additional registry metadata such as:
 
@@ -156,12 +170,14 @@ Internal authoring assistance may read additional registry metadata such as:
 - follow-up topic lists
 - keyword hints
 
-That assistance must still compile into the same registry-backed tuple:
+That assistance must still compile into the same registry-backed model:
 
-- `metric + submission_kind -> template`
+- `metric -> template`
+- `submission_kind` validated as a supported transport under that template
 
 The registry is the only thing the worker trusts. Interactive authoring help is
-allowed to suggest lanes, but not to invent a second execution model.
+allowed to suggest capabilities and transports, but not to invent a second
+execution model.
 
 ## Registration principles
 

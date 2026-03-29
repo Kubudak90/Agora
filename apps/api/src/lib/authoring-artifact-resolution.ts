@@ -67,6 +67,50 @@ function resolveArtifactIndexById(input: {
   );
 }
 
+function validateOpaqueTemplateArtifactTypes(input: {
+  template: OfficialScorerTemplateIdOutput;
+  evaluationArtifactExtension?: string;
+  sampleSubmissionArtifactExtension?: string;
+}): AuthoringStepResult<void> {
+  if (input.template !== "official_code_execution_v1") {
+    return stepOk(undefined);
+  }
+
+  if (input.evaluationArtifactExtension !== ".zip") {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_EXECUTION_HARNESS_INVALID",
+      message:
+        "The official Python execution scorer needs a hidden harness bundle with a .zip extension. Next step: upload a .zip harness bundle and retry.",
+      nextAction: "upload a .zip harness bundle and retry.",
+      blockingLayer: "input",
+      field: "evaluation_artifact",
+      missingFields: [],
+      candidateValues: [".zip"],
+      reasonCodes: ["execution_harness_extension_invalid"],
+      warnings: [],
+    });
+  }
+
+  if (input.sampleSubmissionArtifactExtension !== ".py") {
+    return stepFailure({
+      kind: "awaiting_input",
+      code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_INVALID",
+      message:
+        "The official Python execution scorer needs a sample Python submission with a .py extension. Next step: upload a .py sample submission and retry.",
+      nextAction: "upload a .py sample submission and retry.",
+      blockingLayer: "input",
+      field: "sample_submission_artifact",
+      missingFields: [],
+      candidateValues: [".py"],
+      reasonCodes: ["sample_submission_extension_invalid"],
+      warnings: [],
+    });
+  }
+
+  return stepOk(undefined);
+}
+
 export function resolveAuthoringArtifactsResult(input: {
   uploadedArtifacts: AuthoringArtifactOutput[];
   evaluationArtifactId: string;
@@ -242,6 +286,16 @@ export function resolveAuthoringArtifactsResult(input: {
       reasonCodes: ["sample_submission_artifact_type_unclear"],
       warnings: [],
     });
+  }
+  if (input.submissionKind === "opaque_file") {
+    const artifactTypeValidation = validateOpaqueTemplateArtifactTypes({
+      template: input.template,
+      evaluationArtifactExtension,
+      sampleSubmissionArtifactExtension,
+    });
+    if (!artifactTypeValidation.ok) {
+      return artifactTypeValidation;
+    }
   }
 
   const resolvedArtifacts = input.uploadedArtifacts.map((artifact, index) => ({

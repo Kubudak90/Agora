@@ -156,8 +156,6 @@ export const authoringEvaluatorArchetypeSchema = z
 
 export const authoringSubmissionKindCapabilitySchema = z
   .object({
-    template_id: z.string().trim().min(1),
-    template_label: z.string().trim().min(1),
     evaluator_archetype: authoringEvaluatorArchetypeSchema.nullable(),
     submission_kind: authoringSessionSubmissionKindSchema,
     required_fields: z.array(authoringCapabilityExecutionFieldSchema).min(1),
@@ -170,6 +168,8 @@ export const authoringMetricCapabilitySchema = z
     metric: z.string().trim().min(1),
     label: z.string().trim().min(1),
     objective: authoringSessionObjectiveSchema,
+    template_id: z.string().trim().min(1),
+    template_label: z.string().trim().min(1),
     submission_options: z
       .array(authoringSubmissionKindCapabilitySchema)
       .min(1),

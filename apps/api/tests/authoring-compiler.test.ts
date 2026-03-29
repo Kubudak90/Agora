@@ -274,6 +274,57 @@ function buildOpaqueDryRunDependencies() {
   };
 }
 
+function buildCodeExecutionDryRunDependencies() {
+  const scorerImage = resolveOfficialScorerImage("official_code_execution_v1");
+  if (!scorerImage) {
+    throw new Error("expected official code-execution scorer image");
+  }
+  return {
+    resolvePinnedOfficialScorerImageImpl: () => scorerImage,
+    getTextImpl: async (_uri: string) => {
+      throw new Error("code execution dry-run should not fetch harness text");
+    },
+    executeScoringPipelineImpl: async (input: unknown) => {
+      const pipelineInput = input as {
+        mount: {
+          evaluationBundleName?: string;
+          submissionFileName: string;
+        };
+        submission: {
+          cid?: string;
+        };
+      };
+      assert.equal(
+        pipelineInput.mount.evaluationBundleName,
+        "evaluation_bundle.zip",
+      );
+      assert.equal(pipelineInput.mount.submissionFileName, "submission.py");
+      assert.equal(pipelineInput.submission.cid, "ipfs://bafysamplecode");
+      return {
+        result: {
+          ok: true,
+          score: 0.75,
+          details: {
+            selected_metric_value: 0.75,
+            selected_metric: "pass_rate",
+          },
+          containerImageDigest:
+            "ghcr.io/andymolecule/gems-code-executor@sha256:5656",
+          log: "",
+          outputPath: "/tmp/output/score.json",
+        },
+        workspaceRoot: "/tmp/workspace",
+        inputDir: "/tmp/workspace/input",
+        evaluationBundlePath: "/tmp/workspace/input/evaluation_bundle.zip",
+        submissionPath: "/tmp/workspace/input/submission.py",
+        runtimeConfigPath: "/tmp/workspace/input/agora-runtime.json",
+        inputPaths: [],
+        cleanup: async () => undefined,
+      };
+    },
+  };
+}
+
 test("authoring compiler deterministically compiles a supported table regression challenge", async () => {
   const result = await compileAuthoringSession(
     {
@@ -362,7 +413,7 @@ test("authoring compiler deterministically compiles a benchmark-style ranking ch
   assert.equal(result.challenge_type, "custom");
 });
 
-test("authoring compiler prioritizes a strong ranking-lane metric hint when the metric is missing", async () => {
+test("authoring compiler prioritizes a strong ranking capability hint when the metric is missing", async () => {
   const result = await compileAuthoringSessionOutcome(
     {
       intent: {
@@ -383,7 +434,7 @@ test("authoring compiler prioritizes a strong ranking-lane metric hint when the 
   assert.equal(result.validation.missing_fields[0]?.candidate_values?.[0], "ndcg");
   assert.match(
     result.validation.missing_fields[0]?.message ?? "",
-    /ndcg with csv_table looks like the closest supported official scorer lane/i,
+    /ndcg with csv_table looks like the closest supported official scorer capability and transport/i,
   );
 });
 
@@ -502,7 +553,7 @@ test("authoring compiler prioritizes a strong structured-record metric hint when
   );
   assert.match(
     result.validation.missing_fields[0]?.message ?? "",
-    /validation_score with json_file looks like the closest supported official scorer lane/i,
+    /validation_score with json_file looks like the closest supported official scorer capability and transport/i,
   );
   assert.match(
     result.validation.missing_fields[0]?.message ?? "",
@@ -608,6 +659,91 @@ test("authoring compiler deterministically compiles an opaque-file exact-match c
   assert.equal(result.challenge_spec.artifacts.length, 1);
   assert.equal(result.challenge_spec.artifacts[0]?.artifact_id, "reference-text");
   assert.equal(result.dry_run.status, "validated");
+});
+
+test("authoring compiler deterministically compiles a python execution challenge", async () => {
+  const result = await compileAuthoringSession(
+    {
+      intent: {
+        ...baseIntent,
+        title: "Python test harness challenge",
+        description:
+          "Run one Python script against a hidden deterministic stdin/stdout test harness.",
+        payout_condition: "Highest pass rate wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "hidden-harness",
+          uri: "ipfs://bafyharnesszip",
+          file_name: "hidden_harness",
+          mime_type: "application/zip",
+        },
+        {
+          id: "sample-code",
+          uri: "ipfs://bafysamplecode",
+          file_name: "sample_solution",
+          mime_type: "text/x-python",
+        },
+      ],
+      metricOverride: "pass_rate",
+      submissionKindOverride: "opaque_file",
+      evaluationArtifactIdOverride: "hidden-harness",
+      sampleSubmissionArtifactIdOverride: "sample-code",
+    },
+    buildCodeExecutionDryRunDependencies(),
+  );
+
+  assert.equal(result.execution.template, "official_code_execution_v1");
+  assert.equal(result.execution.metric, "pass_rate");
+  assert.equal(result.execution.evaluation_contract.kind, "opaque_file");
+  assert.equal(result.execution.evaluation_contract.file.extension, ".zip");
+  assert.equal(result.submission_contract.kind, "opaque_file");
+  assert.equal(result.submission_contract.file.extension, ".py");
+  assert.equal(result.challenge_type, "custom");
+  assert.equal(result.challenge_spec.type, "custom");
+  assert.equal(result.dry_run.status, "validated");
+});
+
+test("authoring compiler prioritizes a strong execution metric hint when the metric is missing", async () => {
+  const result = await compileAuthoringSessionOutcome(
+    {
+      intent: {
+        ...baseIntent,
+        title: "Python test harness challenge",
+        description:
+          "Run one Python script against a hidden test bundle and score by pass rate.",
+        payout_condition: "Highest pass rate wins.",
+        domain: "other",
+      },
+      uploadedArtifacts: [
+        {
+          id: "hidden-harness",
+          uri: "ipfs://bafyharnesszip",
+          file_name: "hidden_tests.zip",
+          mime_type: "application/zip",
+        },
+        {
+          id: "sample-code",
+          uri: "ipfs://bafysamplecode",
+          file_name: "sample_solution.py",
+          mime_type: "text/x-python",
+        },
+      ],
+      submissionKindOverride: "opaque_file",
+      evaluationArtifactIdOverride: "hidden-harness",
+      sampleSubmissionArtifactIdOverride: "sample-code",
+    },
+    {},
+  );
+
+  assert.equal(result.state, "awaiting_input");
+  assert.equal(result.validation.missing_fields[0]?.field, "metric");
+  assert.equal(result.validation.missing_fields[0]?.candidate_values?.[0], "pass_rate");
+  assert.match(
+    result.validation.missing_fields[0]?.message ?? "",
+    /pass_rate with opaque_file looks like the closest supported official scorer capability and transport/i,
+  );
 });
 
 test("authoring artifact resolution rejects opaque sample artifacts when Agora cannot infer a concrete file type", () => {

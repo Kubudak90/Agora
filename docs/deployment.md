@@ -265,6 +265,7 @@ This section covers non-code work for deployment across hosted systems.
   - `gems-match-scorer`
   - `gems-tabular-scorer`
   - `gems-ranking-scorer`
+  - `gems-code-executor`
   - `gems-generated-scorer`
 - Use the `Publish Scorers` GitHub Actions workflow to build and publish official scorer images from `containers/`.
 - The scorer publish workflow must publish a multi-arch manifest list for `linux/amd64` and `linux/arm64`.

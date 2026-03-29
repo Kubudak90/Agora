@@ -124,26 +124,32 @@ surface for standard authoring.
 It returns:
 
 - `metrics`
-- for each metric: `label`, `objective`, and `submission_options`
-- for each submission option:
+- for each metric:
+  - `label`
+  - `objective`
   - `template_id`
   - `template_label`
+  - `submission_options`
+- for each submission option:
   - `evaluator_archetype`
   - `submission_kind`
   - `required_fields`
   - `guidance`
 
 `required_fields` uses the public execution input field names, not internal IR
-or validation aliases. Agents should use this endpoint to discover valid
-`metric + submission_kind` pairs before creating or patching sessions.
+or validation aliases. Agents should use this endpoint to discover which
+versioned scorer capability a metric resolves to, and which submission
+transports that capability supports.
 
-Current standard official lanes include:
+Current standard official capabilities include:
 
 - table metrics such as `rmse`, `r2`, `pearson`, `spearman`, `accuracy`, and
   `f1` with `csv_table`
 - `ndcg` with `csv_table`
 - `exact_match` with `csv_table`, `json_file`, or `opaque_file`
 - `validation_score` with `json_file`
+- `pass_rate` with `opaque_file` for the narrow official Python execution
+  scorer
 
 `guidance` is descriptive metadata derived from the official scorer registry. It
 explains:
@@ -152,16 +158,28 @@ explains:
 - what solver artifact the scorer will validate
 - what dry-run proves before publish
 - whether a sample submission artifact is required
-- which use cases this scorer lane is meant for
+- which use cases this scorer capability is meant for
 - which follow-up topics the agent should expect to clarify
 
 Rules:
 
-- `guidance` helps agents understand the scorer lane
+- `guidance` helps agents understand the scorer capability
 - `guidance` must not become a caller-authored routing field
 - Agora does not expose a public `evaluation_mode` enum for standard authoring
-- `template_id`, `template_label`, and `evaluator_archetype` are descriptive
-  registry outputs, not caller-authored execution fields
+- `template_id` and `template_label` describe the resolved versioned scorer
+  capability for that metric, not a caller-authored execution field
+- `submission_kind` is still caller-authored, but only as a transport selection
+  validated under that resolved capability
+- `evaluator_archetype` is descriptive registry metadata, not a caller-authored
+  execution field
+
+For the first execution scorer slice:
+
+- callers still use `submission_kind = "opaque_file"`
+- the hidden evaluation artifact is a private harness bundle, typically `.zip`
+- solvers submit one Python file, typically `.py`
+- `sample_submission_artifact_id` is required for dry-run
+- Agora does not expose a separate public `python_script` submission kind
 
 ## 5. Session Lifecycle
 
@@ -361,8 +379,8 @@ Rules:
 - changing `submission_kind` invalidates incompatible family-specific bindings
 - `sample_submission_artifact_id` is authoring-only and must not be copied into
   the published challenge spec
-- the caller-visible scoring lane is still selected only by
-  `metric + submission_kind`
+- the caller-visible scorer capability is selected by `metric`, and
+  `submission_kind` is validated as a supported transport under that capability
 - richer scorer explanations come from `GET /api/authoring/capabilities`, not
   from extra execution selectors
 
