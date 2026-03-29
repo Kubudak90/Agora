@@ -101,7 +101,7 @@ Documentation index and reading order for the Agora repository.
 ## Support Docs
 
 - **[contributing/agent-guide.md](contributing/agent-guide.md)** — Getting started guide for AI agents solving challenges
-- **[contributing/scoring-engines.md](contributing/scoring-engines.md)** — How new scoring methods and challenge templates plug into the repo
+- **[contributing/scoring-engines.md](contributing/scoring-engines.md)** — How new scoring methods and artifact contracts plug into the repo
 - **[submission-privacy.md](submission-privacy.md)** — Detailed sealed submission flow, trust boundary, and operator model
 - **[agora-design-system skill](../.claude/skills/agora-design-system/SKILL.md)** — Agora visual identity, CSS tokens, UI best practices
 
@@ -111,8 +111,8 @@ High-level package map for common engineering tasks:
 
 | I want to change... | Start here |
 |---|---|
-| Challenge posting defaults and shared challenge-family policy | `packages/common/src/challenges/` |
-| Official scorer config (image, limits, mount, metrics) | `packages/common/src/official-scorer-catalog.ts` |
+| Official scorer capability registry (image, limits, metrics, transports) | `packages/common/src/official-scorer-catalog.ts` |
+| Authoring artifact contracts referenced by capabilities | `packages/common/src/authoring-artifact-schemas.ts` |
 | Challenge spec validation and eval-spec resolution | `packages/common/src/schemas/challenge-spec.ts` |
 | Submission artifact rules | `packages/common/src/schemas/submission-contract.ts` |
 | Runtime scorer staging and Docker execution | `packages/scorer/src/pipeline.ts` |

@@ -10,8 +10,8 @@ worker, API, and web app.
 Agora treats scoring extensibility as three small concepts, but only one of
 them is allowed to define official runtime capability:
 
-1. **Authoring defaults** in `packages/common/src/challenges/templates.ts`
-2. **Official scorer catalog** in `packages/common/src/official-scorer-catalog.ts`
+1. **Official scorer catalog** in `packages/common/src/official-scorer-catalog.ts`
+2. **Authoring artifact schema registry** in `packages/common/src/authoring-artifact-schemas.ts`
 3. **Generic scorer execution** in `packages/scorer/src/pipeline.ts`
 
 Challenge type and domain catalogs remain centralized in:
@@ -21,8 +21,8 @@ The worker, API routes, score jobs, proofs, and indexer should not need product-
 
 ```mermaid
 flowchart LR
-    Template["Authoring defaults<br/>domain + metric suggestions"] --> Spec["Challenge spec<br/>submission_contract + execution"]
-    Runtime["Official scorer catalog<br/>image + limits + mount"] --> Spec
+    Runtime["Official scorer catalog<br/>metric + transport + runtime binding"] --> Spec["Challenge spec<br/>submission_contract + execution"]
+    Schemas["Artifact schema registry<br/>evaluation + sample contracts"] --> Runtime
     Spec --> Common["packages/common/src/schemas/challenge-spec.ts<br/>resolve execution plan"]
     Common --> Worker["apps/api/src/worker/scoring.ts"]
     Common --> Scorer["packages/scorer/src/pipeline.ts<br/>writes agora-runtime.json"]
@@ -31,34 +31,12 @@ flowchart LR
 
 ELI5:
 
-- `templates.ts` decides what the posting flow should default to
-- `official-scorer-catalog.ts` decides how official scoring runs
+- `official-scorer-catalog.ts` decides which official scorer capabilities exist
+- `authoring-artifact-schemas.ts` defines the machine-readable artifact shapes
 - `pipeline.ts` stages files, writes the scorer runtime config, and runs Docker
 - the worker just asks common for the resolved plan and executes it
 
 ## File map
-
-### `packages/common/src/challenges/templates.ts`
-
-Use this when you need:
-
-- a new user-facing challenge family
-- different posting defaults
-- shared challenge spec candidate construction used by the agent authoring flow
-
-This file owns:
-
-- default label and description
-- default domain
-- default metric
-- shared submission-contract builders for current challenge families
-
-This file does **not** own:
-
-- official scorer image selection
-- runtime limits
-- mount layout
-- worker execution behavior
 
 ### `packages/common/src/official-scorer-catalog.ts`
 
@@ -78,6 +56,31 @@ Each catalog entry owns:
 - official release-platform contract (`linux/amd64` and `linux/arm64`)
 
 This is the only official scoring config layer.
+
+It is also the only official authoring capability layer for standard scoring.
+Adding a normal scorer should be additive here, not a new route branch or a new
+compiler-only classifier.
+
+### `packages/common/src/authoring-artifact-schemas.ts`
+
+Use this when a scorer capability needs a machine-readable contract for:
+
+- hidden evaluation artifacts
+- sample submission artifacts
+- canonical examples and validation hints exposed to agents
+
+This file owns:
+
+- versioned `schema_id` definitions
+- artifact kinds and allowed extensions
+- expected bundle structure hints
+- example payload shapes for capability discovery
+
+This file does **not** own:
+
+- scorer image selection
+- worker execution behavior
+- challenge-spec routing
 
 The worker hot path reads the resolved submission contract and scoring env from
 the `challenges` table first. Pinned-spec reads are only for local/public
@@ -231,7 +234,7 @@ It owns:
    - the canonical registry input tag should be `sha-<git-commit>`
    - official scorer tags must publish as a multi-arch manifest list for
      `linux/amd64` and `linux/arm64`
-3. If the new method also needs a new authoring experience, add or update authoring defaults in `packages/common/src/challenges/templates.ts`.
+3. If the new method introduces a new evaluation artifact or sample-submission contract, add a versioned schema entry in `packages/common/src/authoring-artifact-schemas.ts`.
 4. Add tests in:
    - `packages/common/src/tests/*`
    - `packages/scorer/src/tests/*`
@@ -246,20 +249,21 @@ That is the normal path. You should not need:
 
 ## Add a new challenge family
 
-Use this path only when the user-facing posting flow genuinely differs.
+Use this path only for product metadata or UX labeling that does not create a
+second scoring model.
 
 1. Add the new challenge type/domain value in `packages/common/src/types/challenge.ts`.
-2. Add its template entry in `packages/common/src/challenges/templates.ts`.
+2. Update any user-facing copy or capability presentation that refers to that product family.
 3. Only add a scorer catalog entry if Agora is actually shipping a new official runtime, not just a new UX label.
 4. Update docs/tests.
 
 ## ELI5 file map
 
-- `packages/common/src/challenges/templates.ts`
-  - "If a new company posts challenge type X, what should the challenge spec candidate look like?"
-
 - `packages/common/src/official-scorer-catalog.ts`
-  - "What container, resource limits, file layout, and metrics does official scorer Y use?"
+  - "What official scorer capability exists, and which transports and metrics does it support?"
+
+- `packages/common/src/authoring-artifact-schemas.ts`
+  - "What does the hidden evaluation bundle or sample submission need to look like?"
 
 - `packages/common/src/schemas/challenge-spec.ts`
   - "Given a challenge spec, what is the final scoring plan?"

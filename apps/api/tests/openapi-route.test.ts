@@ -28,6 +28,8 @@ test("openapi document is served from well-known path", async () => {
   assert.ok("/api/agents/me/notifications/webhook" in body.paths);
   assert.ok("/api/authoring/uploads" in body.paths);
   assert.ok("/api/authoring/capabilities" in body.paths);
+  assert.ok("/api/authoring/artifact-schemas" in body.paths);
+  assert.ok("/api/authoring/preflight" in body.paths);
   assert.ok("/api/authoring/sessions" in body.paths);
   assert.ok("/api/authoring/sessions/{id}" in body.paths);
   assert.ok("/api/verify" in body.paths);
@@ -61,6 +63,22 @@ test("openapi document is served from well-known path", async () => {
   assert.ok(
     "200" in authoringCreateResponses,
     "authoring create should advertise a success response",
+  );
+  const authoringSessionPath = body.paths["/api/authoring/sessions/{id}"] as {
+    get?: {
+      responses?: Record<string, unknown>;
+    };
+    patch?: {
+      responses?: Record<string, unknown>;
+    };
+  };
+  assert.ok(
+    "200" in (authoringSessionPath.get?.responses ?? {}),
+    "authoring session read should advertise a success response",
+  );
+  assert.ok(
+    "200" in (authoringSessionPath.patch?.responses ?? {}),
+    "authoring session patch should advertise a success response",
   );
 
   const uploadPath = body.paths["/api/submissions/upload"] as {
@@ -142,17 +160,37 @@ test("openapi document is served from well-known path", async () => {
 
   const authoringExecutionInput = body.components?.schemas
     ?.AuthoringSessionExecutionInput as {
-    properties?: Record<string, { enum?: string[] }>;
+    oneOf?: Array<{
+      additionalProperties?: boolean;
+      required?: string[];
+      properties?: Record<string, { enum?: string[] }>;
+    }>;
   };
-  assert.deepEqual(authoringExecutionInput.properties?.submission_kind?.enum, [
-    "csv_table",
-    "json_file",
-    "opaque_file",
-  ]);
-  assert.ok(
-    "sample_submission_artifact_id" in
-      (authoringExecutionInput.properties ?? {}),
+  assert.equal(
+    authoringExecutionInput.oneOf?.length,
+    4,
+    "execution input should expose unresolved plus three transport branches",
   );
+  assert.equal(
+    authoringExecutionInput.oneOf?.[0]?.additionalProperties,
+    false,
+    "execution branches should not allow undeclared fields",
+  );
+  assert.deepEqual(
+    authoringExecutionInput.oneOf?.[1]?.properties?.submission_kind?.enum,
+    ["csv_table"],
+  );
+  assert.deepEqual(
+    authoringExecutionInput.oneOf?.[2]?.properties?.submission_kind?.enum,
+    ["json_file"],
+  );
+  assert.deepEqual(
+    authoringExecutionInput.oneOf?.[3]?.properties?.submission_kind?.enum,
+    ["opaque_file"],
+  );
+  assert.deepEqual(authoringExecutionInput.oneOf?.[3]?.required, [
+    "submission_kind",
+  ]);
 
   const authoringCapabilitiesPath = body.paths["/api/authoring/capabilities"] as {
     get?: {
@@ -182,6 +220,16 @@ test("openapi document is served from well-known path", async () => {
     "authoring submission kind capabilities should expose registry guidance",
   );
   assert.ok(
+    "forbidden_fields" in
+      (authoringSubmissionKindCapability.properties ?? {}),
+    "authoring submission kind capabilities should expose forbidden execution fields",
+  );
+  assert.ok(
+    "artifact_contracts" in
+      (authoringSubmissionKindCapability.properties ?? {}),
+    "authoring submission kind capabilities should expose artifact contract references",
+  );
+  assert.ok(
     !("template_id" in (authoringSubmissionKindCapability.properties ?? {})),
     "authoring submission kind capabilities should not duplicate template ids",
   );
@@ -201,6 +249,38 @@ test("openapi document is served from well-known path", async () => {
   assert.ok(
     authoringCapabilitiesResponse,
     "openapi should expose the authoring capabilities response schema",
+  );
+  const authoringArtifactSchemasResponse = body.components?.schemas
+    ?.AuthoringArtifactSchemasResponse as {
+      properties?: Record<string, unknown>;
+    };
+  assert.ok(
+    authoringArtifactSchemasResponse,
+    "openapi should expose the artifact schema directory response",
+  );
+  const authoringMutationResponse = body.components?.schemas
+    ?.AuthoringSessionMutationResponse as {
+      properties?: Record<string, unknown>;
+    };
+  assert.ok(
+    authoringMutationResponse,
+    "openapi should expose mutation response metadata for create, patch, and preflight",
+  );
+  const authoringOperationMeta = body.components?.schemas
+    ?.AuthoringSessionOperationMeta as {
+      properties?: Record<string, unknown>;
+    };
+  assert.ok(
+    "state_before" in (authoringOperationMeta.properties ?? {}),
+    "operation meta should distinguish mutation status from the session snapshot",
+  );
+  const authoringPreflightRequest = body.components?.schemas
+    ?.AuthoringPreflightRequest as {
+      properties?: Record<string, unknown>;
+    };
+  assert.ok(
+    "session_id" in (authoringPreflightRequest.properties ?? {}),
+    "preflight request should optionally target an existing session",
   );
 
   const authoringSubmissionKindGuidance = body.components?.schemas

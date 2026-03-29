@@ -22,7 +22,7 @@ This doc is authoritative for: system topology, component responsibilities, pack
 - On-chain: USDC escrow, status machine, submission hashes, scores, proof hashes, payouts
 - Off-chain: specs, artifacts, submissions, scoring compute, search indexes
 - `submission_contract` in the challenge spec is the single source of truth for solver artifact shape
-- Scoring extension lives in two places only: authoring defaults in `packages/common/src/challenges/*`, and official scorer config in `packages/common/src/official-scorer-catalog.ts`
+- Scoring capability extension lives in the official scorer registry in `packages/common/src/official-scorer-catalog.ts`; scorer-specific artifact contracts live in the shared authoring artifact schema registry
 - Challenge type and domain catalogs stay centralized in `packages/common/src/types/challenge.ts`
 - One active contract generation at a time; @agora/chain owns ABI/event details
 - Docker scorer: no network, read-only, non-root; official scorer templates run with 5–20 min timeouts, base runner fallback is 30 min
@@ -44,8 +44,8 @@ Agora is an on-chain science bounty protocol. The system is split into **on-chai
 
 ### Navigation By Extension Point
 
-- New challenge-family defaults: `packages/common/src/challenges/*`
 - New official scorer config: `packages/common/src/official-scorer-catalog.ts`
+- New authoring artifact contracts: `packages/common/src/authoring-artifact-schemas.ts`
 - Challenge spec parsing and scoreability validation: `packages/common/src/schemas/challenge-spec.ts`
 - Submission artifact contracts: `packages/common/src/schemas/submission-contract.ts`
 - Runtime scorer staging and Docker execution: `packages/scorer/src/pipeline.ts`

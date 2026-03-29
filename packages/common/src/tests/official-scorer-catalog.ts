@@ -19,6 +19,8 @@ import {
   resolveOfficialScorerMount,
   resolveAuthoringMetricCapability,
   resolveAuthoringSubmissionKindCapability,
+  resolveAuthoringArtifactSchema,
+  resolveOfficialScorerChallengeType,
   resolveTemplateForMetric,
   resolveTemplateForMetricAndSubmissionKind,
   validateExpertScorerImage,
@@ -173,6 +175,13 @@ assert.equal(
   rmseCapability?.submissionOptions[0]?.guidance.useCases[0],
   "Tabular regression or classification challenges scored against hidden held-out labels.",
 );
+assert.deepEqual(rmseCapability?.submissionOptions[0]?.forbiddenExecutionFields, [
+  "sample_submission_artifact_id",
+]);
+assert.equal(
+  rmseCapability?.submissionOptions[0]?.artifactContracts[0]?.schema_id,
+  "tabular_evaluation_csv_v1",
+);
 const ndcgCapability = authoringCapabilities.find(
   (capability) => capability.metric === "ndcg",
 );
@@ -242,6 +251,22 @@ assert.equal(
   exactMatchCapability?.submissionOptions[2]?.guidance.sampleSubmissionRequired,
   true,
 );
+assert.deepEqual(
+  exactMatchCapability?.submissionOptions[1]?.forbiddenExecutionFields,
+  [
+    "sample_submission_artifact_id",
+    "evaluation_id_column",
+    "evaluation_value_column",
+    "submission_id_column",
+    "submission_value_column",
+  ],
+);
+assert.deepEqual(
+  exactMatchCapability?.submissionOptions[2]?.artifactContracts.map(
+    (contract) => contract.schema_id,
+  ),
+  ["opaque_reference_artifact_v1", "opaque_sample_submission_v1"],
+);
 const structuredRecordCapability = authoringCapabilities.find(
   (capability) => capability.metric === "validation_score",
 );
@@ -307,6 +332,44 @@ assert.equal(
   passRateCapability?.submissionOptions[0]?.evaluatorArchetype?.id,
   "bundle_or_code_judge",
 );
+assert.deepEqual(
+  passRateCapability?.submissionOptions[0]?.artifactContracts.map(
+    (contract) => contract.schema_id,
+  ),
+  ["python_execution_harness_v1", "python_sample_submission_v1"],
+);
+assert.equal(
+  resolveAuthoringArtifactSchema("python_execution_harness_v1")?.format,
+  "archive_layout",
+);
+assert.equal(
+  resolveOfficialScorerChallengeType("official_table_metric_v1"),
+  "prediction",
+);
+assert.equal(
+  resolveOfficialScorerChallengeType("official_code_execution_v1"),
+  "custom",
+);
+
+for (const capability of authoringCapabilities) {
+  for (const submissionOption of capability.submissionOptions) {
+    const overlap = submissionOption.requiredExecutionFields.filter((field) =>
+      submissionOption.forbiddenExecutionFields.includes(field),
+    );
+    assert.deepEqual(
+      overlap,
+      [],
+      `${capability.metric}/${submissionOption.submissionKind} should not require and forbid the same field`,
+    );
+    for (const artifactContract of submissionOption.artifactContracts) {
+      assert.ok(
+        resolveAuthoringArtifactSchema(artifactContract.schema_id),
+        `${capability.metric}/${submissionOption.submissionKind} should reference a resolvable artifact schema`,
+      );
+    }
+  }
+}
+
 assert.deepEqual(listAuthoringSubmissionKindsForMetric("rmse"), ["csv_table"]);
 assert.deepEqual(listAuthoringSubmissionKindsForMetric("ndcg"), ["csv_table"]);
 assert.deepEqual(listAuthoringSubmissionKindsForMetric("validation_score"), [

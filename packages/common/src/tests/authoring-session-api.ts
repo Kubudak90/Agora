@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import {
   authoringCapabilitiesSchema,
+  authoringArtifactSchemasResponseSchema,
   authoringArtifactResponseSchema,
   authoringSessionErrorEnvelopeSchema,
+  authoringSessionMutationResponseSchema,
   authoringSessionResponseSchema,
   authoringSessionSchema,
+  authoringPreflightRequestSchema,
   createAuthoringSessionRequestSchema,
   patchAuthoringSessionRequestSchema,
   walletPublishPreparationResponseSchema,
@@ -27,6 +30,14 @@ const createRequest = createAuthoringSessionRequestSchema.parse({
 assert.equal(createRequest.execution?.metric, "spearman");
 assert.equal(createRequest.execution?.submission_kind, "csv_table");
 
+const unresolvedExecutionRequest = createAuthoringSessionRequestSchema.parse({
+  execution: {
+    metric: "spearman",
+  },
+});
+assert.equal(unresolvedExecutionRequest.execution?.metric, "spearman");
+assert.equal(unresolvedExecutionRequest.execution?.submission_kind, undefined);
+
 const patchRequest = patchAuthoringSessionRequestSchema.parse({
   execution: {
     metric: "exact_match",
@@ -45,11 +56,25 @@ const opaqueRequest = patchAuthoringSessionRequestSchema.parse({
     sample_submission_artifact_id: "art-456",
   },
 });
+if (opaqueRequest.execution?.submission_kind !== "opaque_file") {
+  throw new Error("expected opaque_file execution branch");
+}
+assert.equal(opaqueRequest.execution.sample_submission_artifact_id, "art-456");
+assert.equal(opaqueRequest.execution.submission_kind, "opaque_file");
+
+const mixedModePatch = patchAuthoringSessionRequestSchema.safeParse({
+  execution: {
+    metric: "exact_match",
+    submission_kind: "json_file",
+    evaluation_artifact_id: "art-123",
+    evaluation_id_column: "sample_id",
+  },
+});
 assert.equal(
-  opaqueRequest.execution?.sample_submission_artifact_id,
-  "art-456",
+  mixedModePatch.success,
+  false,
+  "json_file execution input should reject csv-only column fields at the boundary",
 );
-assert.equal(opaqueRequest.execution?.submission_kind, "opaque_file");
 
 const capabilities = authoringCapabilitiesSchema.parse({
   metrics: [
@@ -77,6 +102,16 @@ const capabilities = authoringCapabilitiesSchema.parse({
             "submission_id_column",
             "submission_value_column",
           ],
+          forbidden_fields: ["sample_submission_artifact_id"],
+          artifact_contracts: [
+            {
+              artifact_role: "evaluation_artifact",
+              required: true,
+              schema_id: "tabular_evaluation_csv_v1",
+              description:
+                "Upload the hidden benchmark CSV table that contains the evaluation rows and hidden relevance values.",
+            },
+          ],
           guidance: {
             summary:
               "Score a solver CSV ranking against a hidden benchmark ranking with a deterministic ranking metric.",
@@ -100,6 +135,11 @@ const capabilities = authoringCapabilitiesSchema.parse({
   ],
 });
 assert.equal(capabilities.metrics[0]?.template_id, "official_ranking_metric_v1");
+assert.equal(
+  capabilities.metrics[0]?.submission_options[0]?.artifact_contracts[0]
+    ?.schema_id,
+  "tabular_evaluation_csv_v1",
+);
 
 const transportDomainPatch = patchAuthoringSessionRequestSchema.parse({
   intent: {
@@ -193,6 +233,21 @@ const sessionResponse = authoringSessionResponseSchema.parse({
 });
 assert.equal(sessionResponse.data.id, "session-123");
 
+const mutationResponse = authoringSessionMutationResponseSchema.parse({
+  data: session,
+  meta: {
+    operation: {
+      kind: "create",
+      applied: true,
+      persisted: true,
+      state_before: null,
+      state_after: "awaiting_input",
+    },
+  },
+});
+assert.equal(mutationResponse.meta.operation.kind, "create");
+assert.equal(mutationResponse.meta.operation.persisted, true);
+
 const errorEnvelope = authoringSessionErrorEnvelopeSchema.parse({
   error: {
     code: "TX_REVERTED",
@@ -234,6 +289,57 @@ const artifactResponse = authoringArtifactResponseSchema.parse({
   },
 });
 assert.equal(artifactResponse.data.artifact_id, "art-123");
+
+const artifactSchemasResponse = authoringArtifactSchemasResponseSchema.parse({
+  data: {
+    schemas: [
+      {
+        schema_id: "structured_record_rubric_v1",
+        title: "Structured Record Rubric V1",
+        description:
+          "Hidden JSON rubric for structured-record validation challenges.",
+        format: "json_schema",
+        json_schema: {
+          type: "object",
+          properties: {
+            required_fields: {
+              type: "array",
+            },
+          },
+        },
+        file_constraints: {
+          extension: ".json",
+          mime: "application/json",
+        },
+        examples: [
+          {
+            name: "incident-rubric.json",
+            description: "Require one or more structured fields.",
+            value: {
+              required_fields: ["incident_id"],
+            },
+          },
+        ],
+      },
+    ],
+  },
+});
+assert.equal(
+  artifactSchemasResponse.data.schemas[0]?.schema_id,
+  "structured_record_rubric_v1",
+);
+
+const preflightRequest = authoringPreflightRequestSchema.parse({
+  intent: {
+    title: "JSON exact match benchmark",
+  },
+  execution: {
+    metric: "exact_match",
+    submission_kind: "json_file",
+    evaluation_artifact_id: "art-123",
+  },
+});
+assert.equal(preflightRequest.execution?.submission_kind, "json_file");
 
 const invalidWalletPreparation = walletPublishPreparationSchema.safeParse({
   spec_cid: "ipfs://bafybeiexample",

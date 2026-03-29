@@ -40,9 +40,9 @@ Quick reference for key terms used across Agora documentation and code.
 
 | Term | Definition |
 |------|-----------|
-| **Execution template** (`OfficialScorerCatalogEntry`) | Official scorer config in `official-scorer-catalog.ts`: pinned image, resource limits, mount layout, policies, and supported metrics. |
-| **Template** (`ChallengeTypeTemplate`) | Authoring defaults for a challenge family in `templates.ts`: domain, suggested metric, and posting defaults. Used by the posting UI. |
+| **Official scorer template** (`OfficialScorerCatalogEntry`) | Versioned scorer capability in `official-scorer-catalog.ts`: pinned image, capability family, transport support, resource limits, mount layout, policies, artifact contracts, and supported metrics. |
 | **Mount config** (`ScoringMountConfig`) | Filenames for Docker `/input` directory (evaluation bundle name + submission file name). Driven by the execution template. |
+| **Artifact schema registry** | Canonical machine-readable definitions in `authoring-artifact-schemas.ts` for scorer-specific evaluation artifacts and sample submissions, referenced by `schema_id` from authoring capabilities. |
 | **`score-local`** | Free, unlimited preview scoring. Runs the Docker scorer locally. No chain writes, no proof bundle, no payout effect. Public API-only flows cannot use it for private-evaluation challenges unless replay artifacts are already public. |
 | **Official scoring** | Canonical scoring path after the deadline. Worker runs scorer, pins proof bundle, posts score on-chain. `agora oracle-score` is the manual operator fallback. |
 | **Evaluation bundle** | Hidden labels or reference data mounted into the scorer container at runtime. Stored as an IPFS CID, not inside the scorer image. |

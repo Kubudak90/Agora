@@ -1,10 +1,15 @@
 import { z } from "zod";
 import {
+  authoringArtifactContractReferenceSchema,
+  type AuthoringArtifactContractReferenceOutput,
+} from "./authoring-artifact-schemas.js";
+import {
   EVALUATOR_ARCHETYPE_IDS,
   getEvaluatorArchetype,
   type EvaluatorArchetypeDefinition,
   type EvaluatorArchetypeId,
 } from "./evaluator-archetypes.js";
+import { CHALLENGE_TYPES, type ChallengeType } from "./types/challenge.js";
 import type { EvaluationContractOutput } from "./schemas/scorer-runtime.js";
 import type { SubmissionContractOutput } from "./schemas/submission-contract.js";
 
@@ -72,6 +77,8 @@ export type AuthoringCapabilityExecutionField =
 export interface AuthoringSubmissionKindCapability {
   submissionKind: OfficialScorerSubmissionKind;
   requiredExecutionFields: AuthoringCapabilityExecutionField[];
+  forbiddenExecutionFields: AuthoringCapabilityExecutionField[];
+  artifactContracts: AuthoringArtifactContractReferenceOutput[];
   guidance: OfficialScorerAuthoringGuidance;
   evaluatorArchetype: EvaluatorArchetypeDefinition | null;
 }
@@ -82,6 +89,7 @@ export interface AuthoringMetricCapability {
   objective: OfficialScorerComparatorOutput;
   templateId: string;
   templateLabel: string;
+  challengeType: ChallengeType;
   submissionOptions: AuthoringSubmissionKindCapability[];
 }
 
@@ -92,6 +100,7 @@ export interface AuthoringSubmissionCapability
   objective: OfficialScorerComparatorOutput;
   templateId: string;
   templateLabel: string;
+  challengeType: ChallengeType;
   discoveryHints: OfficialScorerDiscoveryHints | null;
 }
 
@@ -104,6 +113,8 @@ export interface CatalogValidation {
 export interface OfficialScorerSubmissionTransport {
   submissionKind: OfficialScorerSubmissionKind;
   mount: ScoringMountConfig;
+  forbiddenExecutionFields: AuthoringCapabilityExecutionField[];
+  artifactContracts: AuthoringArtifactContractReferenceOutput[];
   guidance: OfficialScorerAuthoringGuidance;
   evaluatorArchetypeId?: EvaluatorArchetypeId;
   discoveryHints?: OfficialScorerDiscoveryHints;
@@ -112,6 +123,7 @@ export interface OfficialScorerSubmissionTransport {
 export interface OfficialScorerCatalogEntry {
   id: string;
   label: string;
+  challengeType: ChallengeType;
   scorerImageTag: string;
   scorerImage: string;
   supportedMetrics: readonly OfficialScorerMetricDefinition[];
@@ -192,6 +204,22 @@ const officialScorerSubmissionTransportSchema = z
   .object({
     submissionKind: officialScorerSubmissionKindSchema,
     mount: scoringMountConfigSchema,
+    forbiddenExecutionFields: z
+      .array(z.enum([
+        "metric",
+        "submission_kind",
+        "evaluation_artifact_id",
+        "sample_submission_artifact_id",
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ]))
+      .optional()
+      .default([]),
+    artifactContracts: z
+      .array(authoringArtifactContractReferenceSchema)
+      .min(1),
     guidance: officialScorerAuthoringGuidanceSchema,
     evaluatorArchetypeId: z.enum(EVALUATOR_ARCHETYPE_IDS).optional(),
     discoveryHints: officialScorerDiscoveryHintsSchema.optional(),
@@ -202,6 +230,7 @@ const officialScorerCatalogEntrySchema = z
   .object({
     id: z.string().trim().min(1),
     label: z.string().trim().min(1),
+    challengeType: z.enum(CHALLENGE_TYPES),
     scorerImageTag: z.string().trim().min(1),
     scorerImage: z.string().trim().min(1),
     supportedMetrics: z.array(officialScorerMetricDefinitionSchema).min(1),
@@ -399,6 +428,70 @@ const RANKING_CSV_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
   ],
 };
 
+const CSV_EVALUATION_ARTIFACT_CONTRACTS = [
+  {
+    artifact_role: "evaluation_artifact",
+    required: true,
+    schema_id: "tabular_evaluation_csv_v1",
+    description:
+      "Hidden evaluation CSV file used by the scorer as the deterministic reference table.",
+  },
+] as const satisfies readonly AuthoringArtifactContractReferenceOutput[];
+
+const JSON_REFERENCE_ARTIFACT_CONTRACTS = [
+  {
+    artifact_role: "evaluation_artifact",
+    required: true,
+    schema_id: "reference_json_artifact_v1",
+    description:
+      "Hidden reference JSON artifact used as the exact-match comparison target.",
+  },
+] as const satisfies readonly AuthoringArtifactContractReferenceOutput[];
+
+const OPAQUE_EXACT_MATCH_ARTIFACT_CONTRACTS = [
+  {
+    artifact_role: "evaluation_artifact",
+    required: true,
+    schema_id: "opaque_reference_artifact_v1",
+    description:
+      "Hidden opaque evaluation artifact used as the private comparison target.",
+  },
+  {
+    artifact_role: "sample_submission_artifact",
+    required: true,
+    schema_id: "opaque_sample_submission_v1",
+    description:
+      "Poster-supplied sample submission artifact used only for authoring dry-run.",
+  },
+] as const satisfies readonly AuthoringArtifactContractReferenceOutput[];
+
+const STRUCTURED_RECORD_ARTIFACT_CONTRACTS = [
+  {
+    artifact_role: "evaluation_artifact",
+    required: true,
+    schema_id: "structured_record_rubric_v1",
+    description:
+      "Hidden structured-record rubric that defines the deterministic validation rules.",
+  },
+] as const satisfies readonly AuthoringArtifactContractReferenceOutput[];
+
+const CODE_EXECUTION_ARTIFACT_CONTRACTS = [
+  {
+    artifact_role: "evaluation_artifact",
+    required: true,
+    schema_id: "python_execution_harness_v1",
+    description:
+      "Hidden Python execution harness bundle containing agora-harness.json plus every referenced test file.",
+  },
+  {
+    artifact_role: "sample_submission_artifact",
+    required: true,
+    schema_id: "python_sample_submission_v1",
+    description:
+      "Poster-supplied sample Python script used only for authoring dry-run.",
+  },
+] as const satisfies readonly AuthoringArtifactContractReferenceOutput[];
+
 const DEFAULT_RUNNER_LIMITS: RunnerLimits = {
   memory: "2g",
   cpus: "2",
@@ -469,10 +562,31 @@ const REQUIRED_EXECUTION_FIELDS_BY_SUBMISSION_KIND = {
   readonly AuthoringCapabilityExecutionField[]
 >;
 
+const FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND = {
+  csv_table: ["sample_submission_artifact_id"],
+  json_file: [
+    "sample_submission_artifact_id",
+    "evaluation_id_column",
+    "evaluation_value_column",
+    "submission_id_column",
+    "submission_value_column",
+  ],
+  opaque_file: [
+    "evaluation_id_column",
+    "evaluation_value_column",
+    "submission_id_column",
+    "submission_value_column",
+  ],
+} as const satisfies Record<
+  OfficialScorerSubmissionKind,
+  readonly AuthoringCapabilityExecutionField[]
+>;
+
 export const OFFICIAL_SCORER_CATALOG = {
   official_table_metric_v1: defineOfficialScorerCatalogEntry({
     id: "official_table_metric_v1",
     label: "Official Table Metric V1",
+    challengeType: "prediction",
     scorerImageTag:
       "ghcr.io/andymolecule/gems-tabular-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
@@ -489,6 +603,10 @@ export const OFFICIAL_SCORER_CATALOG = {
       {
         submissionKind: "csv_table",
         mount: TABLE_METRIC_V1_MOUNT,
+        forbiddenExecutionFields: [
+          ...FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND.csv_table,
+        ],
+        artifactContracts: [...CSV_EVALUATION_ARTIFACT_CONTRACTS],
         guidance: TABLE_CSV_AUTHORING_GUIDANCE,
         evaluatorArchetypeId: "structured_table_score",
         discoveryHints: {
@@ -511,6 +629,7 @@ export const OFFICIAL_SCORER_CATALOG = {
   official_ranking_metric_v1: defineOfficialScorerCatalogEntry({
     id: "official_ranking_metric_v1",
     label: "Official Ranking Metric V1",
+    challengeType: "custom",
     scorerImageTag:
       "ghcr.io/andymolecule/gems-ranking-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
@@ -527,6 +646,10 @@ export const OFFICIAL_SCORER_CATALOG = {
       {
         submissionKind: "csv_table",
         mount: TABLE_METRIC_V1_MOUNT,
+        forbiddenExecutionFields: [
+          ...FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND.csv_table,
+        ],
+        artifactContracts: [...CSV_EVALUATION_ARTIFACT_CONTRACTS],
         guidance: RANKING_CSV_AUTHORING_GUIDANCE,
         evaluatorArchetypeId: "structured_table_score",
         discoveryHints: {
@@ -550,6 +673,7 @@ export const OFFICIAL_SCORER_CATALOG = {
   official_exact_match_v1: defineOfficialScorerCatalogEntry({
     id: "official_exact_match_v1",
     label: "Official Exact Match V1",
+    challengeType: "custom",
     scorerImageTag:
       "ghcr.io/andymolecule/gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
@@ -566,6 +690,10 @@ export const OFFICIAL_SCORER_CATALOG = {
       {
         submissionKind: "csv_table",
         mount: TABLE_METRIC_V1_MOUNT,
+        forbiddenExecutionFields: [
+          ...FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND.csv_table,
+        ],
+        artifactContracts: [...CSV_EVALUATION_ARTIFACT_CONTRACTS],
         guidance: EXACT_MATCH_CSV_AUTHORING_GUIDANCE,
         evaluatorArchetypeId: "exact_artifact_match",
         discoveryHints: {
@@ -585,6 +713,10 @@ export const OFFICIAL_SCORER_CATALOG = {
       {
         submissionKind: "json_file",
         mount: JSON_EXACT_MATCH_V1_MOUNT,
+        forbiddenExecutionFields: [
+          ...FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND.json_file,
+        ],
+        artifactContracts: [...JSON_REFERENCE_ARTIFACT_CONTRACTS],
         guidance: EXACT_MATCH_JSON_AUTHORING_GUIDANCE,
         evaluatorArchetypeId: "exact_artifact_match",
         discoveryHints: {
@@ -603,6 +735,10 @@ export const OFFICIAL_SCORER_CATALOG = {
       {
         submissionKind: "opaque_file",
         mount: OPAQUE_EXACT_MATCH_V1_MOUNT,
+        forbiddenExecutionFields: [
+          ...FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND.opaque_file,
+        ],
+        artifactContracts: [...OPAQUE_EXACT_MATCH_ARTIFACT_CONTRACTS],
         guidance: EXACT_MATCH_OPAQUE_AUTHORING_GUIDANCE,
         evaluatorArchetypeId: "opaque_file_judge",
         discoveryHints: {
@@ -629,6 +765,7 @@ export const OFFICIAL_SCORER_CATALOG = {
   official_structured_record_v1: defineOfficialScorerCatalogEntry({
     id: "official_structured_record_v1",
     label: "Official Structured Record V1",
+    challengeType: "custom",
     scorerImageTag:
       "ghcr.io/andymolecule/gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0",
     scorerImage:
@@ -645,6 +782,10 @@ export const OFFICIAL_SCORER_CATALOG = {
       {
         submissionKind: "json_file",
         mount: JSON_EXACT_MATCH_V1_MOUNT,
+        forbiddenExecutionFields: [
+          ...FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND.json_file,
+        ],
+        artifactContracts: [...STRUCTURED_RECORD_ARTIFACT_CONTRACTS],
         guidance: STRUCTURED_RECORD_JSON_AUTHORING_GUIDANCE,
         evaluatorArchetypeId: "structured_record_score",
         discoveryHints: {
@@ -672,6 +813,7 @@ export const OFFICIAL_SCORER_CATALOG = {
   official_code_execution_v1: defineOfficialScorerCatalogEntry({
     id: "official_code_execution_v1",
     label: "Official Code Execution V1",
+    challengeType: "custom",
     scorerImageTag:
       "ghcr.io/andymolecule/gems-code-executor:sha-b28d2742fcbb211385ea2167e341cb241d1899d7",
     scorerImage:
@@ -688,6 +830,10 @@ export const OFFICIAL_SCORER_CATALOG = {
       {
         submissionKind: "opaque_file",
         mount: CODE_EXECUTION_V1_MOUNT,
+        forbiddenExecutionFields: [
+          ...FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND.opaque_file,
+        ],
+        artifactContracts: [...CODE_EXECUTION_ARTIFACT_CONTRACTS],
         guidance: CODE_EXECUTION_PYTHON_AUTHORING_GUIDANCE,
         evaluatorArchetypeId: "bundle_or_code_judge",
         discoveryHints: {
@@ -812,12 +958,15 @@ export function listAuthoringSubmissionCapabilities(): AuthoringSubmissionCapabi
           metric: metric.id,
           metricLabel: metric.label,
           objective: metric.comparator,
+          challengeType: scorer.challengeType,
           submissionKind: transport.submissionKind,
           requiredExecutionFields: [
             ...REQUIRED_EXECUTION_FIELDS_BY_SUBMISSION_KIND[
               transport.submissionKind
             ],
           ],
+          forbiddenExecutionFields: [...transport.forbiddenExecutionFields],
+          artifactContracts: [...transport.artifactContracts],
           guidance: transport.guidance,
           evaluatorArchetype: resolveEvaluatorArchetypeCapability(
             transport.evaluatorArchetypeId,
@@ -848,6 +997,8 @@ export function listAuthoringMetricCapabilities(): AuthoringMetricCapability[] {
     const submissionOption = {
       submissionKind: capability.submissionKind,
       requiredExecutionFields: capability.requiredExecutionFields,
+      forbiddenExecutionFields: capability.forbiddenExecutionFields,
+      artifactContracts: capability.artifactContracts,
       guidance: capability.guidance,
       evaluatorArchetype: capability.evaluatorArchetype,
     };
@@ -871,6 +1022,7 @@ export function listAuthoringMetricCapabilities(): AuthoringMetricCapability[] {
       objective: capability.objective,
       templateId: capability.templateId,
       templateLabel: capability.templateLabel,
+      challengeType: capability.challengeType,
       submissionOptions: [submissionOption],
     });
   }
@@ -886,6 +1038,12 @@ export function resolveAuthoringMetricCapability(
       (capability) => capability.metric === metricId,
     ) ?? null
   );
+}
+
+export function resolveOfficialScorerChallengeType(
+  templateId: string,
+): ChallengeType | null {
+  return lookupOfficialScorer(templateId)?.challengeType ?? null;
 }
 
 export function listAuthoringSubmissionKindsForMetric(

@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { CHALLENGE_LIMITS } from "../constants.js";
 import {
+  authoringArtifactContractReferenceSchema,
+  authoringArtifactSchemaDefinitionSchema,
+} from "../authoring-artifact-schemas.js";
+import {
   authoringValidationBlockingLayerSchema,
   authoringValidationIssueSchema,
   authoringValidationSnapshotSchema,
@@ -72,32 +76,117 @@ export const authoringCapabilityExecutionFieldSchema = z.enum([
   "submission_value_column",
 ]);
 
-export const authoringSessionExecutionInputSchema = z
+const authoringSessionExecutionCommonFieldSchema = z
   .object({
     metric: z.string().trim().min(1).optional(),
-    submission_kind: authoringSessionSubmissionKindSchema.optional(),
     evaluation_artifact_id: z.string().trim().min(1).optional(),
-    sample_submission_artifact_id: z.string().trim().min(1).optional(),
-    evaluation_id_column: z.string().trim().min(1).optional(),
-    evaluation_value_column: z.string().trim().min(1).optional(),
-    submission_id_column: z.string().trim().min(1).optional(),
-    submission_value_column: z.string().trim().min(1).optional(),
   })
   .strict();
 
-export const authoringSessionResolvedExecutionSchema = z
+export const authoringSessionExecutionUnresolvedInputSchema =
+  authoringSessionExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.undefined().optional(),
+      sample_submission_artifact_id: z.undefined().optional(),
+      evaluation_id_column: z.undefined().optional(),
+      evaluation_value_column: z.undefined().optional(),
+      submission_id_column: z.undefined().optional(),
+      submission_value_column: z.undefined().optional(),
+    })
+    .strict();
+
+export const authoringSessionExecutionCsvInputSchema =
+  authoringSessionExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.literal("csv_table"),
+      evaluation_id_column: z.string().trim().min(1).optional(),
+      evaluation_value_column: z.string().trim().min(1).optional(),
+      submission_id_column: z.string().trim().min(1).optional(),
+      submission_value_column: z.string().trim().min(1).optional(),
+    })
+    .strict();
+
+export const authoringSessionExecutionJsonInputSchema =
+  authoringSessionExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.literal("json_file"),
+      sample_submission_artifact_id: z.undefined().optional(),
+      evaluation_id_column: z.undefined().optional(),
+      evaluation_value_column: z.undefined().optional(),
+      submission_id_column: z.undefined().optional(),
+      submission_value_column: z.undefined().optional(),
+    })
+    .strict();
+
+export const authoringSessionExecutionOpaqueInputSchema =
+  authoringSessionExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.literal("opaque_file"),
+      sample_submission_artifact_id: z.string().trim().min(1).optional(),
+      evaluation_id_column: z.undefined().optional(),
+      evaluation_value_column: z.undefined().optional(),
+      submission_id_column: z.undefined().optional(),
+      submission_value_column: z.undefined().optional(),
+    })
+    .strict();
+
+export const authoringSessionExecutionInputSchema = z.union([
+  authoringSessionExecutionUnresolvedInputSchema,
+  authoringSessionExecutionCsvInputSchema,
+  authoringSessionExecutionJsonInputSchema,
+  authoringSessionExecutionOpaqueInputSchema,
+]);
+
+const authoringSessionResolvedExecutionCommonFieldSchema = z
   .object({
     metric: z.string().trim().min(1).optional(),
-    submission_kind: authoringSessionSubmissionKindSchema.optional(),
     objective: authoringSessionObjectiveSchema.optional(),
     evaluation_artifact_id: z.string().trim().min(1).optional(),
-    sample_submission_artifact_id: z.string().trim().min(1).optional(),
-    evaluation_id_column: z.string().trim().min(1).optional(),
-    evaluation_value_column: z.string().trim().min(1).optional(),
-    submission_id_column: z.string().trim().min(1).optional(),
-    submission_value_column: z.string().trim().min(1).optional(),
   })
   .strict();
+
+export const authoringSessionResolvedExecutionSchema = z.union([
+  authoringSessionResolvedExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.undefined().optional(),
+      sample_submission_artifact_id: z.undefined().optional(),
+      evaluation_id_column: z.undefined().optional(),
+      evaluation_value_column: z.undefined().optional(),
+      submission_id_column: z.undefined().optional(),
+      submission_value_column: z.undefined().optional(),
+    })
+    .strict(),
+  authoringSessionResolvedExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.literal("csv_table"),
+      sample_submission_artifact_id: z.undefined().optional(),
+      evaluation_id_column: z.string().trim().min(1).optional(),
+      evaluation_value_column: z.string().trim().min(1).optional(),
+      submission_id_column: z.string().trim().min(1).optional(),
+      submission_value_column: z.string().trim().min(1).optional(),
+    })
+    .strict(),
+  authoringSessionResolvedExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.literal("json_file"),
+      sample_submission_artifact_id: z.undefined().optional(),
+      evaluation_id_column: z.undefined().optional(),
+      evaluation_value_column: z.undefined().optional(),
+      submission_id_column: z.undefined().optional(),
+      submission_value_column: z.undefined().optional(),
+    })
+    .strict(),
+  authoringSessionResolvedExecutionCommonFieldSchema
+    .extend({
+      submission_kind: z.literal("opaque_file"),
+      sample_submission_artifact_id: z.string().trim().min(1).optional(),
+      evaluation_id_column: z.undefined().optional(),
+      evaluation_value_column: z.undefined().optional(),
+      submission_id_column: z.undefined().optional(),
+      submission_value_column: z.undefined().optional(),
+    })
+    .strict(),
+]);
 
 export const authoringSessionFileInputSchema = z.discriminatedUnion("type", [
   z
@@ -159,6 +248,10 @@ export const authoringSubmissionKindCapabilitySchema = z
     evaluator_archetype: authoringEvaluatorArchetypeSchema.nullable(),
     submission_kind: authoringSessionSubmissionKindSchema,
     required_fields: z.array(authoringCapabilityExecutionFieldSchema).min(1),
+    forbidden_fields: z.array(authoringCapabilityExecutionFieldSchema),
+    artifact_contracts: z
+      .array(authoringArtifactContractReferenceSchema)
+      .min(1),
     guidance: authoringSubmissionKindGuidanceSchema,
   })
   .strict();
@@ -179,6 +272,12 @@ export const authoringMetricCapabilitySchema = z
 export const authoringCapabilitiesSchema = z
   .object({
     metrics: z.array(authoringMetricCapabilitySchema).min(1),
+  })
+  .strict();
+
+export const authoringArtifactSchemaDirectorySchema = z
+  .object({
+    schemas: z.array(authoringArtifactSchemaDefinitionSchema).min(1),
   })
   .strict();
 
@@ -390,6 +489,33 @@ export const authoringSessionResponseSchema = z
   })
   .strict();
 
+export const authoringSessionOperationKindSchema = z.enum([
+  "create",
+  "patch",
+  "preflight",
+]);
+
+export const authoringSessionOperationMetaSchema = z
+  .object({
+    kind: authoringSessionOperationKindSchema,
+    applied: z.boolean(),
+    persisted: z.boolean(),
+    state_before: authoringSessionPublicStateSchema.nullable(),
+    state_after: authoringSessionPublicStateSchema,
+  })
+  .strict();
+
+export const authoringSessionMutationResponseSchema = z
+  .object({
+    data: authoringSessionSchema,
+    meta: z
+      .object({
+        operation: authoringSessionOperationMetaSchema,
+      })
+      .strict(),
+  })
+  .strict();
+
 export const listAuthoringSessionsResponseSchema = z
   .object({
     data: z.array(authoringSessionListItemSchema),
@@ -399,6 +525,12 @@ export const listAuthoringSessionsResponseSchema = z
 export const authoringCapabilitiesResponseSchema = z
   .object({
     data: authoringCapabilitiesSchema,
+  })
+  .strict();
+
+export const authoringArtifactSchemasResponseSchema = z
+  .object({
+    data: authoringArtifactSchemaDirectorySchema,
   })
   .strict();
 
@@ -414,6 +546,29 @@ export const createAuthoringSessionRequestSchema = z
     execution: authoringSessionExecutionInputSchema.optional(),
     files: z.array(authoringSessionFileInputSchema).min(1).optional(),
     provenance: authoringSessionProvenanceSchema.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const hasIntent =
+      value.intent != null && Object.keys(value.intent).length > 0;
+    const hasExecution =
+      value.execution != null && Object.keys(value.execution).length > 0;
+    const hasFiles = Array.isArray(value.files) && value.files.length > 0;
+
+    if (!hasIntent && !hasExecution && !hasFiles) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Provide at least one of intent, execution, or files.",
+      });
+    }
+  });
+
+export const authoringPreflightRequestSchema = z
+  .object({
+    session_id: z.string().uuid().optional(),
+    intent: partialChallengeIntentTransportSchema.optional(),
+    execution: authoringSessionExecutionInputSchema.optional(),
+    files: z.array(authoringSessionFileInputSchema).min(1).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -576,8 +731,17 @@ export type AuthoringSessionOutput = z.output<typeof authoringSessionSchema>;
 export type AuthoringSessionResponseOutput = z.output<
   typeof authoringSessionResponseSchema
 >;
+export type AuthoringSessionMutationResponseOutput = z.output<
+  typeof authoringSessionMutationResponseSchema
+>;
 export type AuthoringCapabilitiesResponseOutput = z.output<
   typeof authoringCapabilitiesResponseSchema
+>;
+export type AuthoringArtifactSchemasResponseOutput = z.output<
+  typeof authoringArtifactSchemasResponseSchema
+>;
+export type AuthoringSessionOperationMetaOutput = z.output<
+  typeof authoringSessionOperationMetaSchema
 >;
 export type AuthoringAgentPrincipalOutput = z.output<
   typeof authoringAgentPrincipalSchema
@@ -590,6 +754,9 @@ export type CreateAuthoringSessionRequestInput = z.input<
 >;
 export type PatchAuthoringSessionRequestInput = z.input<
   typeof patchAuthoringSessionRequestSchema
+>;
+export type AuthoringPreflightRequestInput = z.input<
+  typeof authoringPreflightRequestSchema
 >;
 export type PublishAuthoringSessionRequestInput = z.input<
   typeof publishAuthoringSessionRequestSchema

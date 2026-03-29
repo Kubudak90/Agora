@@ -94,6 +94,41 @@ function createValidationIssue(input: {
   };
 }
 
+function normalizeCapabilityOption(option: {
+  evaluator_archetype?: {
+    id?: string;
+    label?: string;
+    description?: string;
+  } | null;
+  submission_kind?: string;
+  required_fields?: string[];
+  forbidden_fields?: string[];
+  artifact_contracts?: Array<{
+    artifact_role?: string;
+    required?: boolean;
+    schema_id?: string;
+    description?: string;
+  }>;
+  guidance?: {
+    summary?: string;
+    evaluation_artifact_description?: string;
+    submission_description?: string;
+    dry_run_description?: string;
+    sample_submission_required?: boolean;
+    use_cases?: string[];
+    follow_up_topics?: string[];
+  };
+}) {
+  return {
+    evaluator_archetype: option.evaluator_archetype,
+    submission_kind: option.submission_kind,
+    required_fields: option.required_fields,
+    forbidden_fields: option.forbidden_fields,
+    artifact_contracts: option.artifact_contracts,
+    guidance: option.guidance,
+  };
+}
+
 function createCompilation() {
   const scorerImage = resolveOfficialScorerImage("official_table_metric_v1");
   if (!scorerImage) {
@@ -256,6 +291,13 @@ test("GET /capabilities returns supported metric and submission-kind requirement
           } | null;
           submission_kind?: string;
           required_fields?: string[];
+          forbidden_fields?: string[];
+          artifact_contracts?: Array<{
+            artifact_role?: string;
+            required?: boolean;
+            schema_id?: string;
+            description?: string;
+          }>;
           guidance?: {
             summary?: string;
             evaluation_artifact_description?: string;
@@ -274,7 +316,9 @@ test("GET /capabilities returns supported metric and submission-kind requirement
   const rmseCapability = metrics.find((metric) => metric.metric === "rmse");
   assert.equal(rmseCapability?.template_id, "official_table_metric_v1");
   assert.equal(rmseCapability?.template_label, "Official Table Metric V1");
-  assert.deepEqual(rmseCapability?.submission_options, [
+  assert.deepEqual(
+    rmseCapability?.submission_options?.map(normalizeCapabilityOption),
+    [
     {
       evaluator_archetype: {
         id: "structured_table_score",
@@ -291,6 +335,16 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         "evaluation_value_column",
         "submission_id_column",
         "submission_value_column",
+      ],
+      forbidden_fields: ["sample_submission_artifact_id"],
+      artifact_contracts: [
+        {
+          artifact_role: "evaluation_artifact",
+          required: true,
+          schema_id: "tabular_evaluation_csv_v1",
+          description:
+            "Hidden evaluation CSV file used by the scorer as the deterministic reference table.",
+        },
       ],
       guidance: {
         summary:
@@ -313,12 +367,15 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         ],
       },
     },
-  ]);
+    ],
+  );
 
   const ndcgCapability = metrics.find((metric) => metric.metric === "ndcg");
   assert.equal(ndcgCapability?.template_id, "official_ranking_metric_v1");
   assert.equal(ndcgCapability?.template_label, "Official Ranking Metric V1");
-  assert.deepEqual(ndcgCapability?.submission_options, [
+  assert.deepEqual(
+    ndcgCapability?.submission_options?.map(normalizeCapabilityOption),
+    [
     {
       evaluator_archetype: {
         id: "structured_table_score",
@@ -335,6 +392,16 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         "evaluation_value_column",
         "submission_id_column",
         "submission_value_column",
+      ],
+      forbidden_fields: ["sample_submission_artifact_id"],
+      artifact_contracts: [
+        {
+          artifact_role: "evaluation_artifact",
+          required: true,
+          schema_id: "tabular_evaluation_csv_v1",
+          description:
+            "Hidden evaluation CSV file used by the scorer as the deterministic reference table.",
+        },
       ],
       guidance: {
         summary:
@@ -357,7 +424,8 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         ],
       },
     },
-  ]);
+    ],
+  );
 
   const exactMatchCapability = metrics.find(
     (metric) => metric.metric === "exact_match",
@@ -367,7 +435,9 @@ test("GET /capabilities returns supported metric and submission-kind requirement
     exactMatchCapability?.template_label,
     "Official Exact Match V1",
   );
-  assert.deepEqual(exactMatchCapability?.submission_options, [
+  assert.deepEqual(
+    exactMatchCapability?.submission_options?.map(normalizeCapabilityOption),
+    [
     {
       evaluator_archetype: {
         id: "exact_artifact_match",
@@ -384,6 +454,16 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         "evaluation_value_column",
         "submission_id_column",
         "submission_value_column",
+      ],
+      forbidden_fields: ["sample_submission_artifact_id"],
+      artifact_contracts: [
+        {
+          artifact_role: "evaluation_artifact",
+          required: true,
+          schema_id: "tabular_evaluation_csv_v1",
+          description:
+            "Hidden evaluation CSV file used by the scorer as the deterministic reference table.",
+        },
       ],
       guidance: {
         summary:
@@ -418,6 +498,22 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         "metric",
         "submission_kind",
         "evaluation_artifact_id",
+      ],
+      forbidden_fields: [
+        "sample_submission_artifact_id",
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ],
+      artifact_contracts: [
+        {
+          artifact_role: "evaluation_artifact",
+          required: true,
+          schema_id: "reference_json_artifact_v1",
+          description:
+            "Hidden reference JSON artifact used as the exact-match comparison target.",
+        },
       ],
       guidance: {
         summary:
@@ -454,6 +550,28 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         "evaluation_artifact_id",
         "sample_submission_artifact_id",
       ],
+      forbidden_fields: [
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ],
+      artifact_contracts: [
+        {
+          artifact_role: "evaluation_artifact",
+          required: true,
+          schema_id: "opaque_reference_artifact_v1",
+          description:
+            "Hidden opaque evaluation artifact used as the private comparison target.",
+        },
+        {
+          artifact_role: "sample_submission_artifact",
+          required: true,
+          schema_id: "opaque_sample_submission_v1",
+          description:
+            "Poster-supplied sample submission artifact used only for authoring dry-run.",
+        },
+      ],
       guidance: {
         summary:
           "Compare a solver file against a hidden evaluation artifact using the official exact-match scorer.",
@@ -475,7 +593,8 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         ],
       },
     },
-  ]);
+    ],
+  );
 
   const structuredRecordCapability = metrics.find(
     (metric) => metric.metric === "validation_score",
@@ -488,7 +607,11 @@ test("GET /capabilities returns supported metric and submission-kind requirement
     structuredRecordCapability?.template_label,
     "Official Structured Record V1",
   );
-  assert.deepEqual(structuredRecordCapability?.submission_options, [
+  assert.deepEqual(
+    structuredRecordCapability?.submission_options?.map(
+      normalizeCapabilityOption,
+    ),
+    [
     {
       evaluator_archetype: {
         id: "structured_record_score",
@@ -501,6 +624,22 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         "metric",
         "submission_kind",
         "evaluation_artifact_id",
+      ],
+      forbidden_fields: [
+        "sample_submission_artifact_id",
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ],
+      artifact_contracts: [
+        {
+          artifact_role: "evaluation_artifact",
+          required: true,
+          schema_id: "structured_record_rubric_v1",
+          description:
+            "Hidden structured-record rubric that defines the deterministic validation rules.",
+        },
       ],
       guidance: {
         summary:
@@ -523,7 +662,8 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         ],
       },
     },
-  ]);
+    ],
+  );
 
   const passRateCapability = metrics.find(
     (metric) => metric.metric === "pass_rate",
@@ -533,7 +673,9 @@ test("GET /capabilities returns supported metric and submission-kind requirement
     passRateCapability?.template_label,
     "Official Code Execution V1",
   );
-  assert.deepEqual(passRateCapability?.submission_options, [
+  assert.deepEqual(
+    passRateCapability?.submission_options?.map(normalizeCapabilityOption),
+    [
     {
       evaluator_archetype: {
         id: "bundle_or_code_judge",
@@ -547,6 +689,28 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         "submission_kind",
         "evaluation_artifact_id",
         "sample_submission_artifact_id",
+      ],
+      forbidden_fields: [
+        "evaluation_id_column",
+        "evaluation_value_column",
+        "submission_id_column",
+        "submission_value_column",
+      ],
+      artifact_contracts: [
+        {
+          artifact_role: "evaluation_artifact",
+          required: true,
+          schema_id: "python_execution_harness_v1",
+          description:
+            "Hidden Python execution harness bundle containing agora-harness.json plus every referenced test file.",
+        },
+        {
+          artifact_role: "sample_submission_artifact",
+          required: true,
+          schema_id: "python_sample_submission_v1",
+          description:
+            "Poster-supplied sample Python script used only for authoring dry-run.",
+        },
       ],
       guidance: {
         summary:
@@ -569,7 +733,42 @@ test("GET /capabilities returns supported metric and submission-kind requirement
         ],
       },
     },
+    ],
+  );
+});
+
+test("GET /artifact-schemas returns canonical machine-readable artifact contracts", async () => {
+  const router = createAuthoringSessionRoutes({
+    requireAuthoringAgentMiddleware: withPrincipal({
+      type: "agent",
+      agent_id: "agent-abc",
+    }),
+    createSupabaseClient: () => ({}) as never,
+  });
+
+  const response = await router.request("http://localhost/artifact-schemas");
+  assert.equal(response.status, 200);
+
+  const body = (await response.json()) as {
+    data?: {
+      schemas?: Array<{
+        schema_id?: string;
+        format?: string;
+      }>;
+    };
+  };
+
+  const schemaIds = (body.data?.schemas ?? []).map((schema) => schema.schema_id);
+  assert.deepEqual(schemaIds, [
+    "tabular_evaluation_csv_v1",
+    "reference_json_artifact_v1",
+    "opaque_reference_artifact_v1",
+    "opaque_sample_submission_v1",
+    "structured_record_rubric_v1",
+    "python_execution_harness_v1",
+    "python_sample_submission_v1",
   ]);
+  assert.equal(body.data?.schemas?.[5]?.format, "archive_layout");
 });
 
 test("POST /sessions creates a new awaiting-input session", async () => {
@@ -648,9 +847,102 @@ test("POST /sessions creates a new awaiting-input session", async () => {
   assert.equal(payload.data.id, "session-new");
   assert.equal(payload.data.state, "awaiting_input");
   assert.equal(payload.data.publish_wallet_address, null);
+  assert.equal(payload.meta.operation.kind, "create");
+  assert.equal(payload.meta.operation.applied, true);
+  assert.equal(payload.meta.operation.persisted, true);
+  assert.equal(payload.meta.operation.state_before, null);
+  assert.equal(payload.meta.operation.state_after, "awaiting_input");
   assert.equal(payload.data.validation.missing_fields[0]?.field, "description");
   assert.ok(storedSession);
   assert.equal(storedSession?.conversation_log_json.length, 2);
+});
+
+test("POST /preflight returns a non-persisted authoring session snapshot", async () => {
+  const router = createAuthoringSessionRoutes({
+    requireAuthoringAgentMiddleware: withPrincipal({
+      type: "agent",
+      agent_id: "agent-abc",
+    }),
+    requireWriteQuotaImpl: allowQuota(),
+    createSupabaseClient: () => ({}) as never,
+    normalizeAuthoringSessionFileInputs: async () => [],
+    compileAuthoringSessionOutcome: async (input) => ({
+      state: "awaiting_input",
+      compilation: undefined,
+      validation: {
+        missing_fields: [
+          createValidationIssue({
+            field: "evaluation_artifact",
+            code: "AUTHORING_INPUT_REQUIRED",
+            message:
+              "Agora still needs the hidden evaluation artifact before it can continue.",
+            nextAction: "Provide the missing fields and retry.",
+          }),
+        ],
+        invalid_fields: [],
+        dry_run_failure: null,
+        unsupported_reason: null,
+      },
+      authoringIr: buildAuthoringIr({
+        intent: input.intent,
+        uploadedArtifacts: input.uploadedArtifacts,
+        sourceTitle: input.intent.title,
+        sourceMessages: [],
+        origin: { provider: "direct", ingested_at: "2026-03-22T00:00:00.000Z" },
+        metric: "exact_match",
+        submissionKind: "json_file",
+        assessmentOutcome: "awaiting_input",
+        missingFields: ["evaluation_artifact"],
+        validationSnapshot: {
+          missing_fields: [
+            createValidationIssue({
+              field: "evaluation_artifact",
+              code: "AUTHORING_INPUT_REQUIRED",
+              message:
+                "Agora still needs the hidden evaluation artifact before it can continue.",
+              nextAction: "Provide the missing fields and retry.",
+            }),
+          ],
+          invalid_fields: [],
+          dry_run_failure: null,
+          unsupported_reason: null,
+        },
+      }),
+    }),
+  });
+
+  const response = await router.request("http://localhost/preflight", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      intent: {
+        title: "JSON exact match benchmark",
+        description: "Match one JSON artifact against a hidden reference.",
+        payout_condition: "Highest exact match wins.",
+        reward_total: "10",
+        distribution: "winner_take_all",
+        deadline: "2026-12-31T00:00:00.000Z",
+        dispute_window_hours: 0,
+        domain: "other",
+        tags: [],
+        timezone: "UTC",
+      },
+      execution: {
+        metric: "exact_match",
+        submission_kind: "json_file",
+      },
+    }),
+  });
+
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.meta.operation.kind, "preflight");
+  assert.equal(payload.meta.operation.applied, false);
+  assert.equal(payload.meta.operation.persisted, false);
+  assert.equal(payload.meta.operation.state_before, null);
+  assert.equal(payload.meta.operation.state_after, "awaiting_input");
+  assert.equal(payload.data.state, "awaiting_input");
+  assert.equal(payload.data.validation.missing_fields[0]?.field, "evaluation_artifact");
 });
 
 test("POST /sessions propagates trace and client telemetry into the session events", async () => {
@@ -768,6 +1060,7 @@ test("POST /sessions accepts structured intent and execution", async () => {
           intent: input.intent,
           uploadedArtifacts: input.uploadedArtifacts,
           origin: { provider: "direct" },
+          submissionKind: "csv_table",
           template: "official_table_metric_v1",
           metric: input.metricOverride ?? null,
           comparator: "maximize",
@@ -844,6 +1137,7 @@ test("POST /sessions accepts structured intent and execution", async () => {
       }),
       execution: {
         metric: "spearman",
+        submission_kind: "csv_table",
         evaluation_artifact_id: "reference",
         evaluation_id_column: "peptide_id",
         evaluation_value_column: "reference_rank",
@@ -987,6 +1281,47 @@ test("POST /sessions returns invalid_request for malformed artifact refs", async
   const payload = await response.json();
   assert.equal(payload.error.code, "invalid_request");
   assert.match(payload.error.message, /artifact reference is invalid/i);
+});
+
+test("POST /sessions rejects mixed transport execution fields at the boundary", async () => {
+  const router = createAuthoringSessionRoutes({
+    requireAuthoringAgentMiddleware: withPrincipal({
+      type: "agent",
+      agent_id: "agent-abc",
+    }),
+    requireWriteQuotaImpl: allowQuota(),
+    createSupabaseClient: () => ({}) as never,
+  });
+
+  const response = await router.request("http://localhost/sessions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      execution: {
+        metric: "exact_match",
+        submission_kind: "json_file",
+        evaluation_artifact_id: "art-123",
+        evaluation_id_column: "sample_id",
+      },
+    }),
+  });
+
+  assert.equal(response.status, 400);
+  const payload = (await response.json()) as {
+    error: {
+      code: string;
+      details?: {
+        issue_count?: number;
+        issues?: Array<{
+          path?: string[];
+          message?: string;
+        }>;
+      };
+    };
+  };
+  assert.equal(payload.error.code, "invalid_request");
+  assert.equal(payload.error.details?.issue_count, 1);
+  assert.deepEqual(payload.error.details?.issues?.[0]?.path, ["execution"]);
 });
 
 test("POST /sessions records sanitized ingress telemetry for unknown request keys", async () => {
@@ -1227,6 +1562,11 @@ test("PATCH /sessions/:id applies structured fields and returns ready", async ()
   assert.equal(response.status, 200);
   const payload = await response.json();
   assert.equal(payload.data.state, "ready");
+  assert.equal(payload.meta.operation.kind, "patch");
+  assert.equal(payload.meta.operation.applied, true);
+  assert.equal(payload.meta.operation.persisted, true);
+  assert.equal(payload.meta.operation.state_before, "awaiting_input");
+  assert.equal(payload.meta.operation.state_after, "ready");
   assert.equal(payload.data.compilation.metric, "spearman");
   assert.equal(storedSession.conversation_log_json.length, 2);
 });
@@ -1543,6 +1883,7 @@ test("GET /sessions/:id exposes artifact candidates and readiness for stale eval
             provider: "direct",
             ingested_at: "2026-03-22T00:00:00.000Z",
           },
+          submissionKind: "csv_table",
           template: "official_table_metric_v1",
           metric: "spearman",
           comparator: "maximize",
@@ -1629,6 +1970,7 @@ test("GET /sessions/:id exposes platform blockers distinctly from input blockers
             provider: "direct",
             ingested_at: "2026-03-22T00:00:00.000Z",
           },
+          submissionKind: "csv_table",
           template: "official_table_metric_v1",
           metric: "spearman",
           comparator: "maximize",
