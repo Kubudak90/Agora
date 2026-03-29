@@ -266,7 +266,12 @@ duplicate publish logic, and hardcoded template assumptions.
 
 ### Keep
 
-- `/api/authoring/sessions/*` as the only public authoring route family
+- `/api/authoring/sessions/*` as the only public stateful authoring route
+  family
+- `/api/authoring/capabilities`, `/api/authoring/artifact-schemas`,
+  `/api/authoring/preflight`, and `/api/authoring/uploads` as companion
+  discovery, validation, and ingestion surfaces rather than alternate
+  authoring workflows
 - one canonical session shape and the locked state machine
 - semantic-only public session payloads
 - one wallet-funded publish flow for direct agent callers
@@ -297,7 +302,10 @@ duplicate publish logic, and hardcoded template assumptions.
 
 ### Actions
 
-1. Keep `/api/authoring/sessions/*` as the only public authoring route family.
+1. Keep `/api/authoring/sessions/*` as the only public stateful authoring route
+   family.
+   Companion discovery, validation, and upload routes stay on the public
+   authoring surface, but they must not become a second stateful workflow.
 2. Remove table-template literals from public session schemas.
 3. Keep public authoring payloads semantic-only.
 4. Change the authoring compiler to resolve template internally from semantic
