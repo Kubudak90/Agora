@@ -3,6 +3,8 @@ import {
   type AuthoringArtifactOutput,
   type OfficialScorerComparatorOutput,
   type OfficialScorerTemplateIdOutput,
+  resolveAuthoringArtifactSchema,
+  resolveOfficialScorerSubmissionTransport,
   createChallengeExecution,
   createCsvTableEvaluationContract,
   createCsvTableSubmissionContract,
@@ -67,48 +69,104 @@ function resolveArtifactIndexById(input: {
   );
 }
 
-function validateOpaqueTemplateArtifactTypes(input: {
+function validateArtifactContractExtension(input: {
   template: OfficialScorerTemplateIdOutput;
-  evaluationArtifactExtension?: string;
-  sampleSubmissionArtifactExtension?: string;
+  submissionKind: "csv_table" | "json_file" | "opaque_file";
+  artifact: AuthoringArtifactOutput;
+  artifactRole: "evaluation_artifact" | "sample_submission_artifact";
 }): AuthoringStepResult<void> {
-  if (input.template !== "official_code_execution_v1") {
+  const transport = resolveOfficialScorerSubmissionTransport(
+    input.template,
+    input.submissionKind,
+  );
+  if (!transport) {
+    return stepFailure({
+      kind: "platform_error",
+      code: "AUTHORING_PLATFORM_UNAVAILABLE",
+      message:
+        "Agora could not resolve the scorer transport contract for the selected capability. Next step: retry later.",
+      nextAction: "retry later.",
+      blockingLayer: "platform",
+      field: "submission_kind",
+      missingFields: [],
+      candidateValues: [],
+      reasonCodes: ["authoring_transport_contract_missing"],
+      warnings: [],
+    });
+  }
+
+  const artifactContract = transport.artifactContracts.find(
+    (contract) => contract.artifact_role === input.artifactRole,
+  );
+  if (!artifactContract) {
     return stepOk(undefined);
   }
 
-  if (input.evaluationArtifactExtension !== ".zip") {
+  const schemaDefinition = resolveAuthoringArtifactSchema(
+    artifactContract.schema_id,
+  );
+  if (!schemaDefinition) {
     return stepFailure({
-      kind: "awaiting_input",
-      code: "AUTHORING_EXECUTION_HARNESS_INVALID",
+      kind: "platform_error",
+      code: "AUTHORING_PLATFORM_UNAVAILABLE",
       message:
-        "The official Python execution scorer needs a hidden harness bundle with a .zip extension. Next step: upload a .zip harness bundle and retry.",
-      nextAction: "upload a .zip harness bundle and retry.",
-      blockingLayer: "input",
-      field: "evaluation_artifact",
+        "Agora could not resolve the artifact contract required by the selected scorer capability. Next step: retry later.",
+      nextAction: "retry later.",
+      blockingLayer: "platform",
+      field:
+        input.artifactRole === "evaluation_artifact"
+          ? "evaluation_artifact"
+          : "sample_submission_artifact",
       missingFields: [],
-      candidateValues: [".zip"],
-      reasonCodes: ["execution_harness_extension_invalid"],
+      candidateValues: [],
+      reasonCodes: ["authoring_artifact_schema_missing"],
       warnings: [],
     });
   }
 
-  if (input.sampleSubmissionArtifactExtension !== ".py") {
-    return stepFailure({
-      kind: "awaiting_input",
-      code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_INVALID",
-      message:
-        "The official Python execution scorer needs a sample Python submission with a .py extension. Next step: upload a .py sample submission and retry.",
-      nextAction: "upload a .py sample submission and retry.",
-      blockingLayer: "input",
-      field: "sample_submission_artifact",
-      missingFields: [],
-      candidateValues: [".py"],
-      reasonCodes: ["sample_submission_extension_invalid"],
-      warnings: [],
-    });
+  const requiredExtension = schemaDefinition.file_constraints?.extension ?? null;
+  if (!requiredExtension) {
+    return stepOk(undefined);
   }
 
-  return stepOk(undefined);
+  const inferredExtension =
+    inferArtifactFileExtension({
+      fileName: input.artifact.file_name,
+      mimeType: input.artifact.mime_type,
+    }) ?? null;
+  if (inferredExtension === requiredExtension) {
+    return stepOk(undefined);
+  }
+
+  const field =
+    input.artifactRole === "evaluation_artifact"
+      ? "evaluation_artifact"
+      : "sample_submission_artifact";
+  const nextAction =
+    input.artifactRole === "evaluation_artifact"
+      ? `upload or select a ${requiredExtension} evaluation artifact and retry.`
+      : `upload or select a ${requiredExtension} sample submission artifact and retry.`;
+  return stepFailure({
+    kind: "awaiting_input",
+    code:
+      input.artifactRole === "evaluation_artifact"
+        ? "AUTHORING_EVALUATION_ARTIFACT_INVALID"
+        : "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_INVALID",
+    message:
+      input.artifactRole === "evaluation_artifact"
+        ? `The selected evaluation artifact does not satisfy the required ${requiredExtension} file contract for this scorer capability. Next step: ${nextAction}`
+        : `The selected sample submission artifact does not satisfy the required ${requiredExtension} file contract for this scorer capability. Next step: ${nextAction}`,
+    nextAction,
+    blockingLayer: "input",
+    field,
+    missingFields: [],
+    candidateValues: [requiredExtension],
+    reasonCodes:
+      input.artifactRole === "evaluation_artifact"
+        ? ["evaluation_artifact_extension_invalid"]
+        : ["sample_submission_extension_invalid"],
+    warnings: [],
+  });
 }
 
 export function resolveAuthoringArtifactsResult(input: {
@@ -234,6 +292,16 @@ export function resolveAuthoringArtifactsResult(input: {
     }
   }
 
+  const evaluationArtifactContractValidation = validateArtifactContractExtension({
+    template: input.template,
+    submissionKind: input.submissionKind,
+    artifact: evaluationArtifact,
+    artifactRole: "evaluation_artifact",
+  });
+  if (!evaluationArtifactContractValidation.ok) {
+    return evaluationArtifactContractValidation;
+  }
+
   const evaluationArtifactExtension =
     input.submissionKind === "opaque_file"
       ? inferArtifactFileExtension({
@@ -288,13 +356,29 @@ export function resolveAuthoringArtifactsResult(input: {
     });
   }
   if (input.submissionKind === "opaque_file") {
-    const artifactTypeValidation = validateOpaqueTemplateArtifactTypes({
+    if (!sampleSubmissionArtifact) {
+      return stepFailure({
+        kind: "awaiting_input",
+        code: "AUTHORING_SAMPLE_SUBMISSION_ARTIFACT_MISSING",
+        message:
+          "Agora could not load the selected sample submission artifact. Next step: choose a valid uploaded file and retry.",
+        nextAction: "choose a valid uploaded file and retry.",
+        blockingLayer: "input",
+        field: "sample_submission_artifact",
+        missingFields: ["sample_submission_artifact"],
+        candidateValues: [],
+        reasonCodes: ["sample_submission_artifact_missing"],
+        warnings: [],
+      });
+    }
+    const sampleArtifactContractValidation = validateArtifactContractExtension({
       template: input.template,
-      evaluationArtifactExtension,
-      sampleSubmissionArtifactExtension,
+      submissionKind: input.submissionKind,
+      artifact: sampleSubmissionArtifact,
+      artifactRole: "sample_submission_artifact",
     });
-    if (!artifactTypeValidation.ok) {
-      return artifactTypeValidation;
+    if (!sampleArtifactContractValidation.ok) {
+      return sampleArtifactContractValidation;
     }
   }
 

@@ -1233,6 +1233,66 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           },
         },
       },
+      "/api/authoring/artifact-schemas": {
+        get: {
+          operationId: "getAuthoringArtifactSchemas",
+          summary:
+            "Return the canonical machine-readable artifact contracts referenced by authoring capabilities",
+          security: authoringSecurity,
+          responses: {
+            "200": {
+              description: "Supported artifact schema definitions.",
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/AuthoringArtifactSchemasResponse",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      "/api/authoring/preflight": {
+        post: {
+          operationId: "preflightAuthoringSession",
+          summary:
+            "Validate and compile a candidate create or patch payload without persisting it",
+          security: authoringSecurity,
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  $ref: "#/components/schemas/AuthoringPreflightRequest",
+                },
+              },
+            },
+          },
+          responses: {
+            "200": {
+              description: "Non-persisted canonical authoring session snapshot.",
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/AuthoringSessionMutationResponse",
+                  },
+                },
+              },
+            },
+            "400": {
+              description: "Invalid preflight request.",
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/AuthoringSessionErrorEnvelope",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/authoring/sessions/{id}": {
         get: {
           operationId: "getAuthoringSession",
@@ -1253,7 +1313,7 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
               content: {
                 "application/json": {
                   schema: {
-                    $ref: "#/components/schemas/AuthoringSessionResponse",
+                    $ref: "#/components/schemas/AuthoringSessionMutationResponse",
                   },
                 },
               },
@@ -1299,7 +1359,7 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
               content: {
                 "application/json": {
                   schema: {
-                    $ref: "#/components/schemas/AuthoringSessionResponse",
+                    $ref: "#/components/schemas/AuthoringSessionMutationResponse",
                   },
                 },
               },
@@ -1889,6 +1949,18 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
                 $ref: "#/components/schemas/AuthoringCapabilityExecutionField",
               },
             },
+            forbidden_fields: {
+              type: "array",
+              items: {
+                $ref: "#/components/schemas/AuthoringCapabilityExecutionField",
+              },
+            },
+            artifact_contracts: {
+              type: "array",
+              items: {
+                $ref: "#/components/schemas/AuthoringArtifactContractReference",
+              },
+            },
             guidance: {
               $ref: "#/components/schemas/AuthoringSubmissionKindGuidance",
             },
@@ -1897,8 +1969,75 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
             "evaluator_archetype",
             "submission_kind",
             "required_fields",
+            "forbidden_fields",
+            "artifact_contracts",
             "guidance",
           ],
+        },
+        AuthoringArtifactContractReference: {
+          type: "object",
+          properties: {
+            artifact_role: {
+              type: "string",
+              enum: ["evaluation_artifact", "sample_submission_artifact"],
+            },
+            required: { type: "boolean" },
+            schema_id: { type: "string" },
+            description: { type: "string" },
+          },
+          required: ["artifact_role", "required", "schema_id", "description"],
+        },
+        AuthoringArtifactSchemaExample: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            description: { type: "string" },
+            value: {},
+          },
+          required: ["name", "description", "value"],
+        },
+        AuthoringArtifactFileConstraints: {
+          type: "object",
+          properties: {
+            extension: { type: ["string", "null"] },
+            mime: { type: ["string", "null"] },
+          },
+          required: ["extension", "mime"],
+        },
+        AuthoringArtifactArchiveLayout: {
+          type: "object",
+          properties: {
+            manifest_file: { type: ["string", "null"] },
+            required_paths: { type: "array", items: { type: "string" } },
+            path_rules: { type: "array", items: { type: "string" } },
+          },
+          required: ["manifest_file", "required_paths", "path_rules"],
+        },
+        AuthoringArtifactSchemaDefinition: {
+          type: "object",
+          properties: {
+            schema_id: { type: "string" },
+            title: { type: "string" },
+            description: { type: "string" },
+            format: {
+              type: "string",
+              enum: ["file_constraints", "json_schema", "archive_layout"],
+            },
+            json_schema: {},
+            archive_layout: {
+              $ref: "#/components/schemas/AuthoringArtifactArchiveLayout",
+            },
+            file_constraints: {
+              $ref: "#/components/schemas/AuthoringArtifactFileConstraints",
+            },
+            examples: {
+              type: "array",
+              items: {
+                $ref: "#/components/schemas/AuthoringArtifactSchemaExample",
+              },
+            },
+          },
+          required: ["schema_id", "title", "description", "format", "examples"],
         },
         AuthoringMetricCapability: {
           type: "object",
@@ -1925,37 +2064,120 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           ],
         },
         AuthoringSessionExecutionInput: {
-          type: "object",
-          properties: {
-            metric: { type: "string" },
-            submission_kind: {
-              type: "string",
-              enum: ["csv_table", "json_file", "opaque_file"],
+          oneOf: [
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                evaluation_artifact_id: { type: "string" },
+              },
             },
-            evaluation_artifact_id: { type: "string" },
-            sample_submission_artifact_id: { type: "string" },
-            evaluation_id_column: { type: "string" },
-            evaluation_value_column: { type: "string" },
-            submission_id_column: { type: "string" },
-            submission_value_column: { type: "string" },
-          },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                submission_kind: {
+                  type: "string",
+                  enum: ["csv_table"],
+                },
+                evaluation_artifact_id: { type: "string" },
+                evaluation_id_column: { type: "string" },
+                evaluation_value_column: { type: "string" },
+                submission_id_column: { type: "string" },
+                submission_value_column: { type: "string" },
+              },
+              required: ["submission_kind"],
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                submission_kind: {
+                  type: "string",
+                  enum: ["json_file"],
+                },
+                evaluation_artifact_id: { type: "string" },
+              },
+              required: ["submission_kind"],
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                submission_kind: {
+                  type: "string",
+                  enum: ["opaque_file"],
+                },
+                evaluation_artifact_id: { type: "string" },
+                sample_submission_artifact_id: { type: "string" },
+              },
+              required: ["submission_kind"],
+            },
+          ],
         },
         AuthoringSessionResolvedExecution: {
-          type: "object",
-          properties: {
-            metric: { type: "string" },
-            submission_kind: {
-              type: "string",
-              enum: ["csv_table", "json_file", "opaque_file"],
+          oneOf: [
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                objective: { type: "string", enum: ["maximize", "minimize"] },
+                evaluation_artifact_id: { type: "string" },
+              },
             },
-            objective: { type: "string", enum: ["maximize", "minimize"] },
-            evaluation_artifact_id: { type: "string" },
-            sample_submission_artifact_id: { type: "string" },
-            evaluation_id_column: { type: "string" },
-            evaluation_value_column: { type: "string" },
-            submission_id_column: { type: "string" },
-            submission_value_column: { type: "string" },
-          },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                submission_kind: {
+                  type: "string",
+                  enum: ["csv_table"],
+                },
+                objective: { type: "string", enum: ["maximize", "minimize"] },
+                evaluation_artifact_id: { type: "string" },
+                evaluation_id_column: { type: "string" },
+                evaluation_value_column: { type: "string" },
+                submission_id_column: { type: "string" },
+                submission_value_column: { type: "string" },
+              },
+              required: ["submission_kind"],
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                submission_kind: {
+                  type: "string",
+                  enum: ["json_file"],
+                },
+                objective: { type: "string", enum: ["maximize", "minimize"] },
+                evaluation_artifact_id: { type: "string" },
+              },
+              required: ["submission_kind"],
+            },
+            {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                metric: { type: "string" },
+                submission_kind: {
+                  type: "string",
+                  enum: ["opaque_file"],
+                },
+                objective: { type: "string", enum: ["maximize", "minimize"] },
+                evaluation_artifact_id: { type: "string" },
+                sample_submission_artifact_id: { type: "string" },
+              },
+              required: ["submission_kind"],
+            },
+          ],
         },
         AuthoringSessionResolved: {
           type: "object",
@@ -2277,6 +2499,84 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           },
           required: ["data"],
         },
+        AuthoringSessionOperationMeta: {
+          type: "object",
+          properties: {
+            kind: {
+              type: "string",
+              enum: ["create", "patch", "preflight"],
+            },
+            applied: { type: "boolean" },
+            persisted: { type: "boolean" },
+            state_before: {
+              type: ["string", "null"],
+              enum: [
+                "awaiting_input",
+                "ready",
+                "published",
+                "rejected",
+                "expired",
+                null,
+              ],
+            },
+            state_after: {
+              type: "string",
+              enum: [
+                "awaiting_input",
+                "ready",
+                "published",
+                "rejected",
+                "expired",
+              ],
+            },
+          },
+          required: [
+            "kind",
+            "applied",
+            "persisted",
+            "state_before",
+            "state_after",
+          ],
+        },
+        AuthoringSessionMutationResponse: {
+          type: "object",
+          properties: {
+            data: {
+              $ref: "#/components/schemas/AuthoringSession",
+            },
+            meta: {
+              type: "object",
+              properties: {
+                operation: {
+                  $ref: "#/components/schemas/AuthoringSessionOperationMeta",
+                },
+              },
+              required: ["operation"],
+            },
+          },
+          required: ["data", "meta"],
+        },
+        AuthoringArtifactSchemaDirectory: {
+          type: "object",
+          properties: {
+            schemas: {
+              type: "array",
+              items: {
+                $ref: "#/components/schemas/AuthoringArtifactSchemaDefinition",
+              },
+            },
+          },
+          required: ["schemas"],
+        },
+        AuthoringArtifactSchemasResponse: {
+          type: "object",
+          properties: {
+            data: {
+              $ref: "#/components/schemas/AuthoringArtifactSchemaDirectory",
+            },
+          },
+          required: ["data"],
+        },
         AuthoringArtifactResponse: {
           type: "object",
           properties: {
@@ -2362,6 +2662,27 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
         AuthoringSessionPatchRequest: {
           type: "object",
           properties: {
+            intent: {
+              $ref: "#/components/schemas/ChallengeIntentPatch",
+            },
+            execution: {
+              $ref: "#/components/schemas/AuthoringSessionExecutionInput",
+            },
+            files: {
+              type: "array",
+              items: { $ref: "#/components/schemas/AuthoringFileInput" },
+            },
+          },
+          anyOf: [
+            { required: ["intent"] },
+            { required: ["execution"] },
+            { required: ["files"] },
+          ],
+        },
+        AuthoringPreflightRequest: {
+          type: "object",
+          properties: {
+            session_id: uuidSchema(),
             intent: {
               $ref: "#/components/schemas/ChallengeIntentPatch",
             },

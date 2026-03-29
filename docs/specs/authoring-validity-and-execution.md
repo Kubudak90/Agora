@@ -319,9 +319,11 @@ Rules:
 - the resolved `template` stays part of the compiled/public execution contract
   for transparency, but it is not a caller-authored field
 - `challenge_type` remains product metadata and does not route execution
-- in Phase 1 standard authoring, `challenge_type` is derived server-side from the
-  resolved template: `official_table_metric_v1 -> prediction`, all other standard
-  templates -> `custom`
+- in standard authoring, `challenge_type` is derived server-side from shared
+  scorer-registry metadata attached to the resolved template
+- when `submission_kind` is omitted, the request is still in the unresolved
+  transport branch and the compiler must stay in `awaiting_input` rather than
+  guessing a transport
 
 The official scorer catalog must enforce one authoring-time invariant:
 
@@ -497,6 +499,8 @@ Required capability payload shape:
   - `evaluator_archetype`
   - `submission_kind`
   - `required_fields`
+  - `forbidden_fields`
+  - `artifact_contracts`
   - `guidance`
 
 Required guidance fields:
@@ -509,48 +513,58 @@ Required guidance fields:
 - `use_cases`
 - `follow_up_topics`
 
-### 4.14 Internal Scoring-Intent Compiler
+Required artifact-contract fields:
 
-Agora may run an internal scorer-intent helper during create/patch assessment.
+- `artifact_role`
+- `required`
+- `schema_id`
+- `description`
 
-Its job is not to choose execution secretly. Its job is to:
+The public API should also expose the canonical schema registry those
+`schema_id` values refer to so agents can fetch artifact contracts and examples
+without relying on prose.
 
-- read the current official scorer registry metadata
-- inspect the current structured intent plus uploaded artifact hints
-- suggest the closest supported scorer capability and transport
-- produce clearer `awaiting_input` guidance when the caller has not yet supplied
-  enough structured execution fields
+### 4.14 Agent Interprets; Compiler Does Not Guess
+
+The agent is the interpreter for fuzzy human intent.
+
+The API is the protocol surface.
+
+The compiler is a deterministic transformer from structured input plus registry
+state to either:
+
+- a compiled execution plan, or
+- an explicit list of missing or invalid fields
 
 Hard rules:
 
-- no new public route
-- no new public session state
-- no public `evaluation_mode` enum
-- no caller-hidden template selection
-- no runtime behavior that bypasses the official scorer registry
+- the compiler must not infer or guess the intended scorer capability from free
+  text
+- the compiler must not silently default an omitted `submission_kind`
+- the API must not contain scorer-selection intelligence beyond schema
+  validation, session state, and delegation to the compiler
+- the official scorer registry remains the only source of scorer capability truth
+- capability discovery and artifact-schema lookup exist to help agents interpret,
+  not to help the server guess intent
 
 Allowed behavior:
 
-- prefer a clearly implied non-CSV `submission_kind` over the legacy
-  `csv_table` fallback when the caller omitted `submission_kind` and the current
-  metric plus artifact shape make the scorer transport unambiguous under the
-  resolved capability
-- suggest one or more registry-backed metric/submission-kind combinations in
-  validation messages and candidate values
-- point the caller at likely follow-up topics derived from the chosen scorer
-  capability metadata
+- surface registry-backed candidate values in validation issues
+- surface follow-up topics from the resolved capability when the caller has
+  already chosen that capability
+- keep incomplete but structurally valid authoring in `awaiting_input`
 
 This is still one model:
 
 - poster intent
-- internal scorer-intent hinting
-- `metric -> template`
+- agent-side interpretation using capabilities and artifact schemas
+- `metric + submission_kind -> template` once the transport branch is explicit
 - `submission_kind` validated as a supported transport under that template
 - deterministic compile
 - dry-run
 - publish
 
-### 4.14 Canonical Scorer Container Contract
+### 4.15 Canonical Scorer Container Contract
 
 Every official scorer template should execute against one explicit contract:
 
@@ -612,7 +626,7 @@ Design rule:
 - internal scorer-intent hinting must also read the same registry metadata,
   rather than inventing a second scoring ontology
 
-### 4.15 Legacy Runtime Family Labels Are Replaced In The New Path
+### 4.16 Legacy Runtime Family Labels Are Replaced In The New Path
 
 The redesigned public authoring path should fully replace old user-facing family
 labels such as:
@@ -1177,21 +1191,21 @@ Responsibilities:
 Do not keep per-file hardcoded CSV assumptions once the compatibility validator
 exists.
 
-#### `packages/common/src/challenges/templates.ts`
+#### `packages/common/src/types/challenge.ts`
 
-Reduce this file to authoring defaults only.
+Keep challenge type and domain values here as product metadata only.
 
 Allowed responsibilities:
 
-- default domain
-- default metric
-- label/description text used by authoring UX
+- challenge type/domain enums
+- shared helpers that derive product metadata from a compiled execution plan
 
 Disallowed responsibilities:
 
-- template resolution
+- scorer template resolution
 - submission-kind routing
 - execution behavior branching
+- authoring defaults that duplicate the official scorer registry
 
 `challenge_type` remains product metadata, not a runtime selector.
 
@@ -1208,7 +1222,8 @@ Rules:
 - `csv_table` fields remain family-specific
 - `json_file` must not require table columns
 - `opaque_file` must supply `sample_submission_artifact_id`
-- omitted `submission_kind` falls back to `csv_table` during migration
+- omitted `submission_kind` leaves the request in the unresolved execution
+  branch; Agora must not silently fall back to `csv_table`
 
 #### `apps/api/src/lib/authoring-compiler.ts`
 
@@ -1225,8 +1240,8 @@ Rules:
 - build `submission_contract`
 - build `execution`
 - dry-run using that exact object
-- derive `challenge_type` from the resolved template instead of hardcoding
-  `type: "prediction"` as an execution surrogate
+- derive `challenge_type` from shared scorer-registry metadata instead of
+  hardcoding `type: "prediction"` as an execution surrogate
 
 #### `apps/api/src/lib/authoring-dry-run.ts`
 
@@ -1304,7 +1319,7 @@ Add and update coverage for:
 - `opaque_file` request/compile/spec validation with a sample submission artifact
 - execution/evaluation/submission contract compatibility
 - family-specific dry-run behavior
-- backward-compatible omission of `submission_kind`
+- unresolved execution-branch behavior when `submission_kind` is omitted
 - OpenAPI docs that describe the public `submission_kind` selector and contract
   unions
 - contract-derived mount filenames for file-based families
@@ -1320,8 +1335,8 @@ Use this order:
 4. replace the hardcoded CSV compatibility checks in `challenge-spec`
 5. rewire the authoring compiler to resolve from `metric + submission_kind`
 6. land `json_file` dry-run and end-to-end tests
-7. derive `challenge_type` from resolved execution instead of defaulting every
-   standard challenge to `prediction`
+7. derive `challenge_type` from scorer-registry metadata instead of hardcoding
+   one template-specific default
 8. add sanitized ingress telemetry for parse failures, including unknown keys and
    the primary validation path
 9. update OpenAPI, payload builders, and checklist rendering

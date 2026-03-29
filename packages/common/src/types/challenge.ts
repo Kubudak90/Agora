@@ -154,3 +154,9 @@ export interface TrustedChallengeSpec {
   lab_tba?: string;
   source?: ChallengeSource;
 }
+
+export function defaultMinimumScoreForExecution(
+  _execution: ChallengeExecutionOutput | PinnedChallengeExecutionOutput,
+): number {
+  return 0;
+}

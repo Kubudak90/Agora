@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { allowance as readUsdcAllowance } from "@agora/chain";
 import {
   AGORA_TRACE_ID_HEADER,
@@ -7,8 +8,12 @@ import {
   type AuthoringClientTelemetryOutput,
   type AuthoringConversationLogEntryOutput,
   type AuthoringEventInput,
+  type ChallengeIntentOutput,
+  type AuthoringSessionExecutionInputOutput,
+  type CompilationResultOutput,
   CHALLENGE_LIMITS,
   SUBMISSION_LIMITS,
+  authoringPreflightRequestSchema,
   confirmPublishAuthoringSessionRequestSchema,
   createAuthoringSessionRequestSchema,
   defaultMinimumScoreForExecution,
@@ -63,8 +68,10 @@ import {
   readAuthoringClientTelemetry,
 } from "../lib/authoring-session-observability.js";
 import {
+  buildAuthoringArtifactSchemasPayload,
   buildAuthoringCapabilitiesPayload,
   buildAuthoringSessionListItemPayload,
+  buildAuthoringSessionMutationPayload,
   buildAuthoringSessionPayload,
   buildSessionIntentCandidate,
   isAuthoringSessionExpired,
@@ -289,6 +296,24 @@ function getSessionPublicState(session: AuthoringSessionRow) {
   return buildAuthoringSessionPayload(session).state;
 }
 
+function buildOperationMeta(input: {
+  kind: "create" | "patch" | "preflight";
+  applied: boolean;
+  persisted: boolean;
+  stateBefore: AuthoringSessionRow | null;
+  stateAfter: AuthoringSessionRow;
+}) {
+  return {
+    kind: input.kind,
+    applied: input.applied,
+    persisted: input.persisted,
+    state_before: input.stateBefore
+      ? getSessionPublicState(input.stateBefore)
+      : null,
+    state_after: getSessionPublicState(input.stateAfter),
+  } as const;
+}
+
 function buildTurnInputSummary(route: "create" | "patch") {
   return route === "create"
     ? "Caller started an authoring session."
@@ -347,6 +372,105 @@ function buildTurnInputLogEntry(input: {
         : undefined,
     files: buildLoggedFileInputs(input.files),
   });
+}
+
+function buildLoggedExecutionInput(input: {
+  metricOverride?: string | null;
+  submissionKindOverride?: "csv_table" | "json_file" | "opaque_file" | null;
+  evaluationArtifactIdOverride?: string | null;
+  sampleSubmissionArtifactIdOverride?: string | null;
+  evaluationIdColumnOverride?: string | null;
+  evaluationValueColumnOverride?: string | null;
+  submissionIdColumnOverride?: string | null;
+  submissionValueColumnOverride?: string | null;
+}): z.input<typeof createAuthoringSessionRequestSchema>["execution"] {
+  const sharedFields = {
+    ...(input.metricOverride ? { metric: input.metricOverride } : {}),
+    ...(input.evaluationArtifactIdOverride
+      ? { evaluation_artifact_id: input.evaluationArtifactIdOverride }
+      : {}),
+  };
+
+  if (input.submissionKindOverride === "csv_table") {
+    return {
+      ...sharedFields,
+      submission_kind: "csv_table",
+      ...(input.evaluationIdColumnOverride
+        ? { evaluation_id_column: input.evaluationIdColumnOverride }
+        : {}),
+      ...(input.evaluationValueColumnOverride
+        ? { evaluation_value_column: input.evaluationValueColumnOverride }
+        : {}),
+      ...(input.submissionIdColumnOverride
+        ? { submission_id_column: input.submissionIdColumnOverride }
+        : {}),
+      ...(input.submissionValueColumnOverride
+        ? { submission_value_column: input.submissionValueColumnOverride }
+        : {}),
+    };
+  }
+
+  if (input.submissionKindOverride === "json_file") {
+    return {
+      ...sharedFields,
+      submission_kind: "json_file",
+    };
+  }
+
+  if (input.submissionKindOverride === "opaque_file") {
+    return {
+      ...sharedFields,
+      submission_kind: "opaque_file",
+      ...(input.sampleSubmissionArtifactIdOverride
+        ? {
+            sample_submission_artifact_id:
+              input.sampleSubmissionArtifactIdOverride,
+          }
+        : {}),
+    };
+  }
+
+  return Object.keys(sharedFields).length > 0 ? sharedFields : undefined;
+}
+
+function readExecutionSampleSubmissionArtifactId(
+  execution: AuthoringSessionExecutionInputOutput | null | undefined,
+) {
+  return execution?.submission_kind === "opaque_file"
+    ? execution.sample_submission_artifact_id ?? null
+    : null;
+}
+
+function readExecutionEvaluationIdColumn(
+  execution: AuthoringSessionExecutionInputOutput | null | undefined,
+) {
+  return execution?.submission_kind === "csv_table"
+    ? execution.evaluation_id_column ?? null
+    : null;
+}
+
+function readExecutionEvaluationValueColumn(
+  execution: AuthoringSessionExecutionInputOutput | null | undefined,
+) {
+  return execution?.submission_kind === "csv_table"
+    ? execution.evaluation_value_column ?? null
+    : null;
+}
+
+function readExecutionSubmissionIdColumn(
+  execution: AuthoringSessionExecutionInputOutput | null | undefined,
+) {
+  return execution?.submission_kind === "csv_table"
+    ? execution.submission_id_column ?? null
+    : null;
+}
+
+function readExecutionSubmissionValueColumn(
+  execution: AuthoringSessionExecutionInputOutput | null | undefined,
+) {
+  return execution?.submission_kind === "csv_table"
+    ? execution.submission_value_column ?? null
+    : null;
 }
 
 function buildTurnOutputLogEntry(input: {
@@ -604,6 +728,18 @@ function invalidRequestMessage(error: unknown) {
   return "Invalid request body.";
 }
 
+function buildInvalidRequestDetails(body: unknown, error: z.ZodError) {
+  return {
+    body_type: classifyRequestBody(body),
+    issue_count: error.issues.length,
+    issues: error.issues.map((issue) => ({
+      code: issue.code,
+      path: issue.path.map((segment) => String(segment)),
+      message: issue.message,
+    })),
+  } satisfies Record<string, unknown>;
+}
+
 function toRequestBodyObject(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -788,6 +924,7 @@ async function parseJsonBody<T extends z.ZodTypeAny>(
         code: "invalid_request",
         message: invalidRequestMessage(parsed.error),
         nextAction: nextAction ?? "Fix the request body and retry.",
+        details: buildInvalidRequestDetails(body, parsed.error),
       }),
     };
   }
@@ -1106,17 +1243,17 @@ function nextEditableStateError(
   });
 }
 
-async function persistAssessmentResult(input: {
-  c: import("hono").Context<ApiEnv>;
-  db: ReturnType<typeof createSupabaseClient>;
+type AssessedAuthoringCandidate = {
+  state: "awaiting_input" | "ready" | "rejected";
+  intentJson: ChallengeIntentOutput | null;
+  authoringIr: ReturnType<typeof buildAuthoringIr>;
+  compilationJson: CompilationResultOutput | null;
+  failureMessage: string | null;
+  expiresAt: string;
+};
+
+async function evaluateAssessmentCandidate(input: {
   session: AuthoringSessionRow | null;
-  route: "create" | "patch";
-  traceId: string | null;
-  requestId: string | null;
-  principal: AuthoringAgentPrincipalOutput;
-  createAuthoringEventsImpl: typeof createAuthoringEvents;
-  files?: z.input<typeof createAuthoringSessionRequestSchema>["files"];
-  intentPatch?: z.input<typeof createAuthoringSessionRequestSchema>["intent"];
   intentCandidate: Record<string, unknown>;
   origin?: {
     provider: "direct" | "beach_science";
@@ -1125,9 +1262,6 @@ async function persistAssessmentResult(input: {
   };
   uploadedArtifacts: StoredAuthoringSessionArtifact[];
   compileAuthoringSessionOutcomeImpl: typeof compileAuthoringSessionOutcome;
-  createAuthoringSessionImpl: typeof createAuthoringSession;
-  updateAuthoringSessionImpl: typeof updateAuthoringSession;
-  appendAuthoringSessionConversationLogImpl: typeof appendAuthoringSessionConversationLog;
   metricOverride?: string | null;
   submissionKindOverride?: "csv_table" | "json_file" | "opaque_file" | null;
   evaluationArtifactIdOverride?: string | null;
@@ -1136,7 +1270,7 @@ async function persistAssessmentResult(input: {
   evaluationValueColumnOverride?: string | null;
   submissionIdColumnOverride?: string | null;
   submissionValueColumnOverride?: string | null;
-}) {
+}): Promise<AssessedAuthoringCandidate> {
   const sourceTitle =
     cleanText(
       typeof input.intentCandidate.title === "string"
@@ -1148,168 +1282,24 @@ async function persistAssessmentResult(input: {
     intentCandidate: input.intentCandidate,
     sourceTitle,
   });
-  const inputEntry = buildTurnInputLogEntry({
-    route: input.route,
-    traceId: input.traceId,
-    requestId: input.requestId,
-    stateBefore: input.session ? getSessionPublicState(input.session) : null,
-    intent: input.intentPatch,
-    execution: {
-      ...(input.metricOverride ? { metric: input.metricOverride } : {}),
-      ...(input.submissionKindOverride
-        ? { submission_kind: input.submissionKindOverride }
-        : {}),
-      ...(input.evaluationArtifactIdOverride
-        ? { evaluation_artifact_id: input.evaluationArtifactIdOverride }
-        : {}),
-      ...(input.sampleSubmissionArtifactIdOverride
-        ? {
-            sample_submission_artifact_id:
-              input.sampleSubmissionArtifactIdOverride,
-          }
-        : {}),
-      ...(input.evaluationIdColumnOverride
-        ? { evaluation_id_column: input.evaluationIdColumnOverride }
-        : {}),
-      ...(input.evaluationValueColumnOverride
-        ? { evaluation_value_column: input.evaluationValueColumnOverride }
-        : {}),
-      ...(input.submissionIdColumnOverride
-        ? { submission_id_column: input.submissionIdColumnOverride }
-        : {}),
-      ...(input.submissionValueColumnOverride
-        ? { submission_value_column: input.submissionValueColumnOverride }
-        : {}),
-    },
-    files: input.files,
-  });
 
   if (!assessedIntent.parsedIntent) {
-    const authoringIr = buildAuthoringIr({
-      intent: assessedIntent.acceptedIntent,
-      uploadedArtifacts: input.uploadedArtifacts,
-      sourceTitle,
-      origin: input.origin ??
-        input.session?.authoring_ir_json?.origin ?? { provider: "direct" },
-      assessmentOutcome: "awaiting_input",
-      missingFields: assessedIntent.missingFields,
-      validationSnapshot: assessedIntent.validation,
-    });
-
-    if (input.session) {
-      const session = await input.updateAuthoringSessionImpl(input.db, {
-        id: input.session.id,
-        expected_updated_at: input.session.updated_at,
-        state: "awaiting_input",
-        authoring_ir_json: authoringIr,
-        uploaded_artifacts_json: input.uploadedArtifacts,
-        intent_json: null,
-        compilation_json: null,
-        failure_message: null,
-        expires_at: buildExpiry(AWAITING_INPUT_TTL_MS),
-      });
-      const outputEntry = buildTurnOutputLogEntry({
-        route: input.route,
-        traceId: session.trace_id ?? input.traceId,
-        requestId: input.requestId,
-        stateBefore: getSessionPublicState(input.session),
-        session,
-        artifacts: input.uploadedArtifacts,
-      });
-      const sessionWithLog = await appendConversationEntries({
-        db: input.db,
-        session,
-        entries: [inputEntry, outputEntry],
-        updateAuthoringSessionImpl: input.updateAuthoringSessionImpl,
-        appendAuthoringSessionConversationLogImpl:
-          input.appendAuthoringSessionConversationLogImpl,
-        expectedUpdatedAt: session.updated_at,
-      });
-      await recordAuthoringTelemetryEvents({
-        db: input.db,
-        events: [
-          createTelemetryEventFromConversationEntry({
-            c: input.c,
-            session: sessionWithLog,
-            principal: input.principal,
-            entry: inputEntry,
-            phase: "ingress",
-            outcome: "accepted",
-          }),
-          createTelemetryEventFromConversationEntry({
-            c: input.c,
-            session: sessionWithLog,
-            principal: input.principal,
-            entry: outputEntry,
-            phase: "semantic",
-            outcome: "completed",
-            code:
-              sessionWithLog.state === "rejected"
-                ? (sessionWithLog.authoring_ir_json?.validation_snapshot
-                    ?.unsupported_reason?.code ?? null)
-                : null,
-          }),
-        ],
-        createAuthoringEventsImpl: input.createAuthoringEventsImpl,
-        logger: getRequestLogger(input.c),
-      });
-      return {
-        session: sessionWithLog,
-        logEntries: [inputEntry, outputEntry],
-      };
-    }
-
-    const session = await input.createAuthoringSessionImpl(input.db, {
-      ...agentOwnershipInsertFields(input.principal),
-      trace_id: input.traceId,
-      state: "awaiting_input",
-      authoring_ir_json: authoringIr,
-      uploaded_artifacts_json: input.uploadedArtifacts,
-      expires_at: buildExpiry(AWAITING_INPUT_TTL_MS),
-    });
-    const outputEntry = buildTurnOutputLogEntry({
-      route: input.route,
-      traceId: session.trace_id ?? input.traceId,
-      requestId: input.requestId,
-      stateBefore: null,
-      session,
-      artifacts: input.uploadedArtifacts,
-    });
-    const sessionWithLog = await appendConversationEntries({
-      db: input.db,
-      session,
-      entries: [inputEntry, outputEntry],
-      updateAuthoringSessionImpl: input.updateAuthoringSessionImpl,
-      appendAuthoringSessionConversationLogImpl:
-        input.appendAuthoringSessionConversationLogImpl,
-      expectedUpdatedAt: session.updated_at,
-    });
-    await recordAuthoringTelemetryEvents({
-      db: input.db,
-      events: [
-        createTelemetryEventFromConversationEntry({
-          c: input.c,
-          session: sessionWithLog,
-          principal: input.principal,
-          entry: inputEntry,
-          phase: "ingress",
-          outcome: "accepted",
-        }),
-        createTelemetryEventFromConversationEntry({
-          c: input.c,
-          session: sessionWithLog,
-          principal: input.principal,
-          entry: outputEntry,
-          phase: "semantic",
-          outcome: "completed",
-        }),
-      ],
-      createAuthoringEventsImpl: input.createAuthoringEventsImpl,
-      logger: getRequestLogger(input.c),
-    });
     return {
-      session: sessionWithLog,
-      logEntries: [inputEntry, outputEntry],
+      state: "awaiting_input" as const,
+      intentJson: null,
+      authoringIr: buildAuthoringIr({
+        intent: assessedIntent.acceptedIntent,
+        uploadedArtifacts: input.uploadedArtifacts,
+        sourceTitle,
+        origin: input.origin ??
+          input.session?.authoring_ir_json?.origin ?? { provider: "direct" },
+        assessmentOutcome: "awaiting_input",
+        missingFields: assessedIntent.missingFields,
+        validationSnapshot: assessedIntent.validation,
+      }),
+      compilationJson: null,
+      failureMessage: null,
+      expiresAt: buildExpiry(AWAITING_INPUT_TTL_MS),
     };
   }
 
@@ -1346,18 +1336,125 @@ async function persistAssessmentResult(input: {
         ? buildExpiry(AWAITING_INPUT_TTL_MS)
         : buildExpiry(TERMINAL_TTL_MS);
 
+  return {
+    state,
+    intentJson: assessedIntent.parsedIntent,
+    authoringIr: outcome.authoringIr,
+    compilationJson: outcome.compilation ?? null,
+    failureMessage: state === "rejected" ? (outcome.failureMessage ?? null) : null,
+    expiresAt,
+  };
+}
+
+function buildSyntheticSessionRow(input: {
+  principal: AuthoringAgentPrincipalOutput;
+  session: AuthoringSessionRow | null;
+  traceId: string | null;
+  uploadedArtifacts: StoredAuthoringSessionArtifact[];
+  assessed: AssessedAuthoringCandidate;
+}) {
+  const nowIso = buildNowIso();
+
+  return {
+    id: input.session?.id ?? randomUUID(),
+    publish_wallet_address: input.session?.publish_wallet_address ?? null,
+    created_by_agent_id:
+      input.session?.created_by_agent_id ?? input.principal.agent_id,
+    trace_id: input.session?.trace_id ?? input.traceId,
+    state: input.assessed.state,
+    intent_json: input.assessed.intentJson,
+    authoring_ir_json: input.assessed.authoringIr,
+    uploaded_artifacts_json: input.uploadedArtifacts as never,
+    compilation_json: input.assessed.compilationJson,
+    conversation_log_json: input.session?.conversation_log_json ?? [],
+    published_challenge_id: input.session?.published_challenge_id ?? null,
+    published_spec_json: input.session?.published_spec_json ?? null,
+    published_spec_cid: input.session?.published_spec_cid ?? null,
+    published_at: input.session?.published_at ?? null,
+    failure_message: input.assessed.failureMessage,
+    expires_at: input.assessed.expiresAt,
+    created_at: input.session?.created_at ?? nowIso,
+    updated_at: nowIso,
+  } satisfies AuthoringSessionRow;
+}
+
+async function persistAssessmentResult(input: {
+  c: import("hono").Context<ApiEnv>;
+  db: ReturnType<typeof createSupabaseClient>;
+  session: AuthoringSessionRow | null;
+  route: "create" | "patch";
+  traceId: string | null;
+  requestId: string | null;
+  principal: AuthoringAgentPrincipalOutput;
+  createAuthoringEventsImpl: typeof createAuthoringEvents;
+  files?: z.input<typeof createAuthoringSessionRequestSchema>["files"];
+  intentPatch?: z.input<typeof createAuthoringSessionRequestSchema>["intent"];
+  intentCandidate: Record<string, unknown>;
+  origin?: {
+    provider: "direct" | "beach_science";
+    external_id?: string | null;
+    external_url?: string | null;
+  };
+  uploadedArtifacts: StoredAuthoringSessionArtifact[];
+  compileAuthoringSessionOutcomeImpl: typeof compileAuthoringSessionOutcome;
+  createAuthoringSessionImpl: typeof createAuthoringSession;
+  updateAuthoringSessionImpl: typeof updateAuthoringSession;
+  appendAuthoringSessionConversationLogImpl: typeof appendAuthoringSessionConversationLog;
+  metricOverride?: string | null;
+  submissionKindOverride?: "csv_table" | "json_file" | "opaque_file" | null;
+  evaluationArtifactIdOverride?: string | null;
+  sampleSubmissionArtifactIdOverride?: string | null;
+  evaluationIdColumnOverride?: string | null;
+  evaluationValueColumnOverride?: string | null;
+  submissionIdColumnOverride?: string | null;
+  submissionValueColumnOverride?: string | null;
+}) {
+  const inputEntry = buildTurnInputLogEntry({
+    route: input.route,
+    traceId: input.traceId,
+    requestId: input.requestId,
+    stateBefore: input.session ? getSessionPublicState(input.session) : null,
+    intent: input.intentPatch,
+    execution: buildLoggedExecutionInput({
+      metricOverride: input.metricOverride,
+      submissionKindOverride: input.submissionKindOverride,
+      evaluationArtifactIdOverride: input.evaluationArtifactIdOverride,
+      sampleSubmissionArtifactIdOverride: input.sampleSubmissionArtifactIdOverride,
+      evaluationIdColumnOverride: input.evaluationIdColumnOverride,
+      evaluationValueColumnOverride: input.evaluationValueColumnOverride,
+      submissionIdColumnOverride: input.submissionIdColumnOverride,
+      submissionValueColumnOverride: input.submissionValueColumnOverride,
+    }),
+    files: input.files,
+  });
+
+  const assessed = await evaluateAssessmentCandidate({
+    session: input.session,
+    intentCandidate: input.intentCandidate,
+    origin: input.origin,
+    uploadedArtifacts: input.uploadedArtifacts,
+    compileAuthoringSessionOutcomeImpl: input.compileAuthoringSessionOutcomeImpl,
+    metricOverride: input.metricOverride,
+    submissionKindOverride: input.submissionKindOverride,
+    evaluationArtifactIdOverride: input.evaluationArtifactIdOverride,
+    sampleSubmissionArtifactIdOverride: input.sampleSubmissionArtifactIdOverride,
+    evaluationIdColumnOverride: input.evaluationIdColumnOverride,
+    evaluationValueColumnOverride: input.evaluationValueColumnOverride,
+    submissionIdColumnOverride: input.submissionIdColumnOverride,
+    submissionValueColumnOverride: input.submissionValueColumnOverride,
+  });
+
   if (input.session) {
     const session = await input.updateAuthoringSessionImpl(input.db, {
       id: input.session.id,
       expected_updated_at: input.session.updated_at,
-      state,
-      intent_json: assessedIntent.parsedIntent,
-      authoring_ir_json: outcome.authoringIr,
+      state: assessed.state,
+      intent_json: assessed.intentJson,
+      authoring_ir_json: assessed.authoringIr,
       uploaded_artifacts_json: input.uploadedArtifacts,
-      compilation_json: outcome.compilation ?? null,
-      failure_message:
-        state === "rejected" ? (outcome.failureMessage ?? null) : null,
-      expires_at: expiresAt,
+      compilation_json: assessed.compilationJson,
+      failure_message: assessed.failureMessage,
+      expires_at: assessed.expiresAt,
     });
     const outputEntry = buildTurnOutputLogEntry({
       route: input.route,
@@ -1418,14 +1515,13 @@ async function persistAssessmentResult(input: {
   const session = await input.createAuthoringSessionImpl(input.db, {
     ...agentOwnershipInsertFields(input.principal),
     trace_id: input.traceId,
-    state,
-    intent_json: assessedIntent.parsedIntent,
-    authoring_ir_json: outcome.authoringIr,
+    state: assessed.state,
+    intent_json: assessed.intentJson,
+    authoring_ir_json: assessed.authoringIr,
     uploaded_artifacts_json: input.uploadedArtifacts,
-    compilation_json: outcome.compilation ?? null,
-    failure_message:
-      state === "rejected" ? (outcome.failureMessage ?? null) : null,
-    expires_at: expiresAt,
+    compilation_json: assessed.compilationJson,
+    failure_message: assessed.failureMessage,
+    expires_at: assessed.expiresAt,
   });
   const outputEntry = buildTurnOutputLogEntry({
     route: input.route,
@@ -1515,6 +1611,164 @@ export function createAuthoringSessionRoutes(
   router.get("/capabilities", requireAuthoringAgentMiddleware, async (c) => {
     return c.json(buildAuthoringCapabilitiesPayload());
   });
+
+  router.get(
+    "/artifact-schemas",
+    requireAuthoringAgentMiddleware,
+    async (c) => {
+      return c.json(buildAuthoringArtifactSchemasPayload());
+    },
+  );
+
+  router.post(
+    "/preflight",
+    requireAuthoringAgentMiddleware,
+    requireWriteQuotaImpl("/api/authoring/preflight"),
+    async (c) => {
+      const parsed = await parseJsonBody(c, authoringPreflightRequestSchema);
+      if (!parsed.ok) {
+        return parsed.response;
+      }
+
+      const db = createSupabaseClientImpl(true);
+      const baseSession = parsed.data.session_id
+        ? await getAuthoringSessionByIdImpl(db, parsed.data.session_id)
+        : null;
+      const visible = parsed.data.session_id
+        ? await ensureSessionVisibility(
+            c,
+            db,
+            baseSession,
+            updateAuthoringSessionImpl,
+            appendAuthoringSessionConversationLogImpl,
+            { route: "preflight" },
+          )
+        : null;
+      if (visible && !visible.ok) {
+        return visible.response;
+      }
+
+      const editableSession = visible?.ok ? visible.session : null;
+      if (editableSession?.state === "expired") {
+        return jsonAuthoringSessionApiError(c, {
+          status: 409,
+          code: "session_expired",
+          message: "This session has expired.",
+          nextAction: "Create a new session to continue.",
+          state: "expired",
+        });
+      }
+      if (
+        editableSession &&
+        (editableSession.state === "ready" ||
+          editableSession.state === "published" ||
+          editableSession.state === "rejected")
+      ) {
+        return nextEditableStateError(c, editableSession);
+      }
+
+      let artifactsFromFiles: StoredAuthoringSessionArtifact[] = [];
+      try {
+        artifactsFromFiles = parsed.data.files?.length
+          ? await normalizeAuthoringSessionFileInputsImpl({
+              files: parsed.data.files,
+            })
+          : [];
+      } catch (error) {
+        if (error instanceof AgoraError && error.code === "invalid_request") {
+          return jsonAuthoringSessionApiError(c, {
+            status: 400,
+            code: "invalid_request",
+            message: error.message,
+            nextAction:
+              error.nextAction ??
+              "Fix the file references or upload payload and retry.",
+          });
+        }
+        throw error;
+      }
+
+      const currentArtifacts = (editableSession?.uploaded_artifacts_json ??
+        []) as StoredAuthoringSessionArtifact[];
+      const uploadedArtifacts = editableSession
+        ? mergeStoredArtifacts(currentArtifacts, artifactsFromFiles)
+        : artifactsFromFiles;
+      const intentCandidate = applyStructuredIntent(
+        editableSession ? buildSessionIntentCandidate(editableSession) : {},
+        parsed.data.intent,
+      );
+      const submissionKindOverride = editableSession
+        ? resolveSubmissionKindOverride({
+            requestValue: parsed.data.execution?.submission_kind,
+            authoringIrValue:
+              editableSession.authoring_ir_json?.execution.submission_kind,
+            compilationValue:
+              editableSession.compilation_json?.submission_contract.kind,
+          })
+        : normalizeSubmissionKind(parsed.data.execution?.submission_kind);
+      const assessed = await evaluateAssessmentCandidate({
+        session: editableSession,
+        intentCandidate,
+        origin: editableSession?.authoring_ir_json?.origin,
+        uploadedArtifacts,
+        compileAuthoringSessionOutcomeImpl,
+        metricOverride:
+          parsed.data.execution?.metric ??
+          editableSession?.compilation_json?.execution.metric ??
+          editableSession?.authoring_ir_json?.execution.metric ??
+          null,
+        submissionKindOverride,
+        evaluationArtifactIdOverride:
+          parsed.data.execution?.evaluation_artifact_id ??
+          editableSession?.authoring_ir_json?.execution.evaluation_artifact_id ??
+          null,
+        sampleSubmissionArtifactIdOverride:
+          readExecutionSampleSubmissionArtifactId(parsed.data.execution) ??
+          editableSession?.authoring_ir_json?.execution
+            .sample_submission_artifact_id ??
+          null,
+        evaluationIdColumnOverride:
+          readExecutionEvaluationIdColumn(parsed.data.execution) ??
+          editableSession?.authoring_ir_json?.execution.evaluation_columns.id ??
+          null,
+        evaluationValueColumnOverride:
+          readExecutionEvaluationValueColumn(parsed.data.execution) ??
+          editableSession?.authoring_ir_json?.execution.evaluation_columns
+            .value ??
+          null,
+        submissionIdColumnOverride:
+          readExecutionSubmissionIdColumn(parsed.data.execution) ??
+          editableSession?.authoring_ir_json?.execution.submission_columns.id ??
+          null,
+        submissionValueColumnOverride:
+          readExecutionSubmissionValueColumn(parsed.data.execution) ??
+          editableSession?.authoring_ir_json?.execution.submission_columns
+            .value ??
+          null,
+      });
+
+      const syntheticSession = buildSyntheticSessionRow({
+        principal: c.get("authoringPrincipal"),
+        session: editableSession,
+        traceId: getTraceId(c) ?? getRequestId(c) ?? null,
+        uploadedArtifacts,
+        assessed,
+      });
+
+      return c.json(
+        buildAuthoringSessionMutationPayload(
+          syntheticSession,
+          buildOperationMeta({
+            kind: "preflight",
+            applied: false,
+            persisted: false,
+            stateBefore: editableSession,
+            stateAfter: syntheticSession,
+          }),
+        ),
+      );
+    },
+  );
 
   router.get("/sessions", requireAuthoringAgentMiddleware, async (c) => {
     const db = createSupabaseClientImpl(true);
@@ -1669,15 +1923,15 @@ export function createAuthoringSessionRoutes(
           evaluationArtifactIdOverride:
             parsed.data.execution?.evaluation_artifact_id ?? null,
           sampleSubmissionArtifactIdOverride:
-            parsed.data.execution?.sample_submission_artifact_id ?? null,
+            readExecutionSampleSubmissionArtifactId(parsed.data.execution),
           evaluationIdColumnOverride:
-            parsed.data.execution?.evaluation_id_column ?? null,
+            readExecutionEvaluationIdColumn(parsed.data.execution),
           evaluationValueColumnOverride:
-            parsed.data.execution?.evaluation_value_column ?? null,
+            readExecutionEvaluationValueColumn(parsed.data.execution),
           submissionIdColumnOverride:
-            parsed.data.execution?.submission_id_column ?? null,
+            readExecutionSubmissionIdColumn(parsed.data.execution),
           submissionValueColumnOverride:
-            parsed.data.execution?.submission_value_column ?? null,
+            readExecutionSubmissionValueColumn(parsed.data.execution),
         });
         bindRequestLogger(c, {
           sessionId: result.session.id,
@@ -1690,9 +1944,18 @@ export function createAuthoringSessionRoutes(
           entries: result.logEntries,
         });
 
-        return c.json({
-          data: buildAuthoringSessionPayload(result.session),
-        });
+        return c.json(
+          buildAuthoringSessionMutationPayload(
+            result.session,
+            buildOperationMeta({
+              kind: "create",
+              applied: true,
+              persisted: true,
+              stateBefore: null,
+              stateAfter: result.session,
+            }),
+          ),
+        );
       } catch (error) {
         if (error instanceof AuthoringSessionWriteConflictError) {
           return jsonAuthoringSessionApiError(c, {
@@ -1878,25 +2141,25 @@ export function createAuthoringSessionRoutes(
           visible.session.authoring_ir_json?.execution.evaluation_artifact_id ??
           null;
         const sampleSubmissionArtifactIdOverride =
-          parsed.data.execution?.sample_submission_artifact_id ??
+          readExecutionSampleSubmissionArtifactId(parsed.data.execution) ??
           visible.session.authoring_ir_json?.execution
             .sample_submission_artifact_id ??
           null;
         const evaluationIdColumnOverride =
-          parsed.data.execution?.evaluation_id_column ??
+          readExecutionEvaluationIdColumn(parsed.data.execution) ??
           visible.session.authoring_ir_json?.execution.evaluation_columns.id ??
           null;
         const evaluationValueColumnOverride =
-          parsed.data.execution?.evaluation_value_column ??
+          readExecutionEvaluationValueColumn(parsed.data.execution) ??
           visible.session.authoring_ir_json?.execution.evaluation_columns
             .value ??
           null;
         const submissionIdColumnOverride =
-          parsed.data.execution?.submission_id_column ??
+          readExecutionSubmissionIdColumn(parsed.data.execution) ??
           visible.session.authoring_ir_json?.execution.submission_columns.id ??
           null;
         const submissionValueColumnOverride =
-          parsed.data.execution?.submission_value_column ??
+          readExecutionSubmissionValueColumn(parsed.data.execution) ??
           visible.session.authoring_ir_json?.execution.submission_columns
             .value ??
           null;
@@ -1938,9 +2201,18 @@ export function createAuthoringSessionRoutes(
           entries: result.logEntries,
         });
 
-        return c.json({
-          data: buildAuthoringSessionPayload(result.session),
-        });
+        return c.json(
+          buildAuthoringSessionMutationPayload(
+            result.session,
+            buildOperationMeta({
+              kind: "patch",
+              applied: true,
+              persisted: true,
+              stateBefore: visible.session,
+              stateAfter: result.session,
+            }),
+          ),
+        );
       } catch (error) {
         if (error instanceof AuthoringSessionWriteConflictError) {
           return jsonAuthoringSessionApiError(c, {

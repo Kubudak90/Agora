@@ -331,6 +331,7 @@ test("authoring compiler deterministically compiles a supported table regression
       intent: baseIntent,
       uploadedArtifacts: regressionArtifacts,
       metricOverride: "rmse",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "labels",
       evaluationIdColumnOverride: "id",
       evaluationValueColumnOverride: "label",
@@ -358,6 +359,7 @@ test("authoring compiler rejects stale nonzero dispute windows on hosted Base Se
       },
       uploadedArtifacts: regressionArtifacts,
       metricOverride: "rmse",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "labels",
       evaluationIdColumnOverride: "id",
       evaluationValueColumnOverride: "label",
@@ -392,6 +394,7 @@ test("authoring compiler deterministically compiles a benchmark-style ranking ch
       },
       uploadedArtifacts: benchmarkArtifacts,
       metricOverride: "ndcg",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "reference",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",
@@ -413,7 +416,7 @@ test("authoring compiler deterministically compiles a benchmark-style ranking ch
   assert.equal(result.challenge_type, "custom");
 });
 
-test("authoring compiler prioritizes a strong ranking capability hint when the metric is missing", async () => {
+test("authoring compiler asks for an explicit metric instead of guessing from prompt text", async () => {
   const result = await compileAuthoringSessionOutcome(
     {
       intent: {
@@ -431,10 +434,34 @@ test("authoring compiler prioritizes a strong ranking capability hint when the m
 
   assert.equal(result.state, "awaiting_input");
   assert.equal(result.validation.missing_fields[0]?.field, "metric");
-  assert.equal(result.validation.missing_fields[0]?.candidate_values?.[0], "ndcg");
+  assert.equal(
+    result.validation.missing_fields[0]?.candidate_values?.includes("ndcg"),
+    true,
+  );
   assert.match(
     result.validation.missing_fields[0]?.message ?? "",
-    /ndcg with csv_table looks like the closest supported official scorer capability and transport/i,
+    /still needs the scoring metric/i,
+  );
+});
+
+test("authoring compiler requires an explicit submission kind before compiling a metric", async () => {
+  const result = await compileAuthoringSessionOutcome(
+    {
+      intent: baseIntent,
+      uploadedArtifacts: regressionArtifacts,
+      metricOverride: "rmse",
+    },
+    {},
+  );
+
+  assert.equal(result.state, "awaiting_input");
+  assert.equal(result.validation.missing_fields[0]?.field, "submission_kind");
+  assert.deepEqual(result.validation.missing_fields[0]?.candidate_values, [
+    "csv_table",
+  ]);
+  assert.match(
+    result.validation.missing_fields[0]?.message ?? "",
+    /still needs the submission kind/i,
   );
 });
 
@@ -457,6 +484,7 @@ test("authoring compiler deterministically compiles a json exact-match challenge
         },
       ],
       metricOverride: "exact_match",
+      submissionKindOverride: "json_file",
       evaluationArtifactIdOverride: "reference-json",
     },
     buildJsonDryRunDependencies(),
@@ -516,7 +544,7 @@ test("authoring compiler deterministically compiles a structured-record validati
   );
 });
 
-test("authoring compiler prioritizes a strong structured-record metric hint when the metric is missing", async () => {
+test("authoring compiler asks for an explicit metric on structured-record challenges", async () => {
   const result = await compileAuthoringSessionOutcome(
     {
       intent: {
@@ -548,16 +576,14 @@ test("authoring compiler prioritizes a strong structured-record metric hint when
   assert.equal(result.state, "awaiting_input");
   assert.equal(result.validation.missing_fields[0]?.field, "metric");
   assert.equal(
-    result.validation.missing_fields[0]?.candidate_values?.[0],
-    "validation_score",
+    result.validation.missing_fields[0]?.candidate_values?.includes(
+      "validation_score",
+    ),
+    true,
   );
   assert.match(
     result.validation.missing_fields[0]?.message ?? "",
-    /validation_score with json_file looks like the closest supported official scorer capability and transport/i,
-  );
-  assert.match(
-    result.validation.missing_fields[0]?.message ?? "",
-    /follow-up topics: what hidden json rubric or validation contract defines a valid submission/i,
+    /still needs the scoring metric/i,
   );
 });
 
@@ -644,6 +670,7 @@ test("authoring compiler deterministically compiles an opaque-file exact-match c
         },
       ],
       metricOverride: "exact_match",
+      submissionKindOverride: "opaque_file",
       evaluationArtifactIdOverride: "reference-text",
       sampleSubmissionArtifactIdOverride: "sample-script",
     },
@@ -705,7 +732,7 @@ test("authoring compiler deterministically compiles a python execution challenge
   assert.equal(result.dry_run.status, "validated");
 });
 
-test("authoring compiler prioritizes a strong execution metric hint when the metric is missing", async () => {
+test("authoring compiler asks for an explicit metric on execution challenges", async () => {
   const result = await compileAuthoringSessionOutcome(
     {
       intent: {
@@ -739,10 +766,15 @@ test("authoring compiler prioritizes a strong execution metric hint when the met
 
   assert.equal(result.state, "awaiting_input");
   assert.equal(result.validation.missing_fields[0]?.field, "metric");
-  assert.equal(result.validation.missing_fields[0]?.candidate_values?.[0], "pass_rate");
+  assert.equal(
+    result.validation.missing_fields[0]?.candidate_values?.includes(
+      "pass_rate",
+    ),
+    true,
+  );
   assert.match(
     result.validation.missing_fields[0]?.message ?? "",
-    /pass_rate with opaque_file looks like the closest supported official scorer capability and transport/i,
+    /still needs the scoring metric/i,
   );
 });
 
@@ -871,6 +903,7 @@ test("authoring compiler returns structured missing-field validation when execut
       },
       uploadedArtifacts: benchmarkArtifacts,
       metricOverride: "ndcg",
+      submissionKindOverride: "csv_table",
     },
     {},
   );
@@ -905,6 +938,7 @@ test("authoring compiler converts late invalid spec enums into structured valida
       },
       uploadedArtifacts: regressionArtifacts,
       metricOverride: "rmse",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "labels",
       evaluationIdColumnOverride: "id",
       evaluationValueColumnOverride: "label",
@@ -940,6 +974,7 @@ test("authoring compiler surfaces dry-run failures as validation.dry_run_failure
       },
       uploadedArtifacts: benchmarkArtifacts,
       metricOverride: "ndcg",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "reference",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",
@@ -999,6 +1034,7 @@ test("authoring compiler auto-heals a stale evaluation artifact id when only one
         regressionArtifacts[1] as (typeof regressionArtifacts)[number],
       ],
       metricOverride: "rmse",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "stale-artifact-id",
       evaluationIdColumnOverride: "id",
       evaluationValueColumnOverride: "label",
@@ -1036,6 +1072,7 @@ test("authoring compiler returns artifact candidates when a stale evaluation art
       },
       uploadedArtifacts: benchmarkArtifacts,
       metricOverride: "ndcg",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "stale-artifact-id",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",
@@ -1073,6 +1110,7 @@ test("authoring compiler classifies missing scorer registry entries as platform 
       },
       uploadedArtifacts: benchmarkArtifacts,
       metricOverride: "ndcg",
+      submissionKindOverride: "csv_table",
       evaluationArtifactIdOverride: "reference",
       evaluationIdColumnOverride: "peptide_id",
       evaluationValueColumnOverride: "reference_rank",

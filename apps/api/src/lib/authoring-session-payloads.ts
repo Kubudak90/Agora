@@ -1,5 +1,8 @@
 import {
+  authoringArtifactSchemasResponseSchema,
   authoringCapabilitiesResponseSchema,
+  authoringSessionMutationResponseSchema,
+  type AuthoringSessionOperationMetaOutput,
   type AuthoringSessionReadinessCheckOutput,
   type AuthoringSessionReadinessOutput,
   type AuthoringSessionValidationIssueOutput,
@@ -13,6 +16,7 @@ import {
   authoringSessionSchema,
   authoringSessionValidationSchema,
   getOfficialScorerMetric,
+  listAuthoringArtifactSchemas,
   listAuthoringMetricCapabilities,
 } from "@agora/common";
 import type { AuthoringSessionRow } from "@agora/db";
@@ -608,6 +612,22 @@ export function buildAuthoringSessionPayload(
   });
 }
 
+export function buildAuthoringSessionMutationPayload(
+  session: AuthoringSessionRow,
+  operation: AuthoringSessionOperationMetaOutput,
+  options?: {
+    challenge?: ChallengeRefs;
+    nowIso?: string;
+  },
+) {
+  return authoringSessionMutationResponseSchema.parse({
+    data: buildAuthoringSessionPayload(session, options),
+    meta: {
+      operation,
+    },
+  });
+}
+
 export function buildAuthoringCapabilitiesPayload() {
   return authoringCapabilitiesResponseSchema.parse({
     data: {
@@ -627,6 +647,8 @@ export function buildAuthoringCapabilitiesPayload() {
             : null,
           submission_kind: option.submissionKind,
           required_fields: option.requiredExecutionFields,
+          forbidden_fields: option.forbiddenExecutionFields,
+          artifact_contracts: option.artifactContracts,
           guidance: {
             summary: option.guidance.summary,
             evaluation_artifact_description:
@@ -640,6 +662,14 @@ export function buildAuthoringCapabilitiesPayload() {
           },
         })),
       })),
+    },
+  });
+}
+
+export function buildAuthoringArtifactSchemasPayload() {
+  return authoringArtifactSchemasResponseSchema.parse({
+    data: {
+      schemas: listAuthoringArtifactSchemas(),
     },
   });
 }
