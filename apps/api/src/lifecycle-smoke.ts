@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -70,6 +71,7 @@ type LifecycleScenarioPrepared = {
   publicSpecCid: string;
   trustedSpec: TrustedChallengeSpecOutput;
   submissionSourcePath: string;
+  cleanup?: () => Promise<void>;
   assertProofBundle?: (input: { proofCid: string }) => Promise<void>;
   assertPublicApis?: (input: {
     app: ReturnType<typeof createApp>;
@@ -97,6 +99,11 @@ type ProofBundleDocument = {
   inputHash?: string;
 };
 
+type LifecycleZipEntry = {
+  relativePath: string;
+  bytes: Uint8Array;
+};
+
 function repoPath(...segments: string[]) {
   return path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -113,6 +120,138 @@ function sha256Hex(content: Uint8Array | string) {
 
 function hashJoined(values: string[]) {
   return createHash("sha256").update(values.join("|")).digest("hex");
+}
+
+function buildCrc32Table() {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < table.length; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value =
+        (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+}
+
+const CRC32_TABLE = buildCrc32Table();
+
+function crc32(bytes: Uint8Array) {
+  let value = 0xffffffff;
+  for (const byte of bytes) {
+    value = CRC32_TABLE[(value ^ byte) & 0xff]! ^ (value >>> 8);
+  }
+  return (value ^ 0xffffffff) >>> 0;
+}
+
+function createStoredZipArchive(entries: LifecycleZipEntry[]) {
+  const localRecords: Buffer[] = [];
+  const centralRecords: Buffer[] = [];
+  let localOffset = 0;
+
+  for (const entry of [...entries].sort((left, right) =>
+    left.relativePath.localeCompare(right.relativePath),
+  )) {
+    const fileName = entry.relativePath.replaceAll(path.sep, "/");
+    const fileNameBytes = Buffer.from(fileName, "utf8");
+    const fileBytes = Buffer.from(entry.bytes);
+    const fileCrc32 = crc32(fileBytes);
+
+    const localHeader = Buffer.alloc(30 + fileNameBytes.length);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(0, 8);
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt32LE(fileCrc32, 14);
+    localHeader.writeUInt32LE(fileBytes.length, 18);
+    localHeader.writeUInt32LE(fileBytes.length, 22);
+    localHeader.writeUInt16LE(fileNameBytes.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+    fileNameBytes.copy(localHeader, 30);
+    localRecords.push(localHeader, fileBytes);
+
+    const centralHeader = Buffer.alloc(46 + fileNameBytes.length);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(0, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt32LE(fileCrc32, 16);
+    centralHeader.writeUInt32LE(fileBytes.length, 20);
+    centralHeader.writeUInt32LE(fileBytes.length, 24);
+    centralHeader.writeUInt16LE(fileNameBytes.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(localOffset, 42);
+    fileNameBytes.copy(centralHeader, 46);
+    centralRecords.push(centralHeader);
+
+    localOffset += localHeader.length + fileBytes.length;
+  }
+
+  const centralDirectory = Buffer.concat(centralRecords);
+  const endOfCentralDirectory = Buffer.alloc(22);
+  endOfCentralDirectory.writeUInt32LE(0x06054b50, 0);
+  endOfCentralDirectory.writeUInt16LE(0, 4);
+  endOfCentralDirectory.writeUInt16LE(0, 6);
+  endOfCentralDirectory.writeUInt16LE(entries.length, 8);
+  endOfCentralDirectory.writeUInt16LE(entries.length, 10);
+  endOfCentralDirectory.writeUInt32LE(centralDirectory.length, 12);
+  endOfCentralDirectory.writeUInt32LE(localOffset, 16);
+  endOfCentralDirectory.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localRecords, centralDirectory, endOfCentralDirectory]);
+}
+
+async function collectDirectoryFiles(rootDir: string): Promise<LifecycleZipEntry[]> {
+  const entries: LifecycleZipEntry[] = [];
+
+  async function walk(currentDir: string) {
+    const directoryEntries = await fs.readdir(currentDir, { withFileTypes: true });
+    for (const directoryEntry of directoryEntries.sort((left, right) =>
+      left.name.localeCompare(right.name),
+    )) {
+      const currentPath = path.join(currentDir, directoryEntry.name);
+      if (directoryEntry.isDirectory()) {
+        await walk(currentPath);
+        continue;
+      }
+      if (!directoryEntry.isFile()) {
+        continue;
+      }
+      entries.push({
+        relativePath: path.relative(rootDir, currentPath),
+        bytes: await fs.readFile(currentPath),
+      });
+    }
+  }
+
+  await walk(rootDir);
+  return entries;
+}
+
+async function createLifecycleHarnessBundle(harnessDir: string) {
+  const entries = await collectDirectoryFiles(harnessDir);
+  const bundleBytes = createStoredZipArchive(entries);
+  const tempDir = await fs.mkdtemp(
+    path.join(os.tmpdir(), "agora-lifecycle-code-execution-"),
+  );
+  const bundlePath = path.join(tempDir, "hidden_harness.zip");
+  await fs.writeFile(bundlePath, bundleBytes);
+  return {
+    bundlePath,
+    cleanup: async () => {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    },
+  };
 }
 
 function inferLifecycleSubmissionMimeType(filePath: string) {
@@ -134,7 +273,7 @@ function inferLifecycleSubmissionMimeType(filePath: string) {
   }
 }
 
-async function assertOpaqueScenarioProofBundle(input: {
+async function assertOpaqueArtifactProofBundle(input: {
   proofCid: string;
   trustedSpec: TrustedChallengeSpecOutput;
   evaluationSourcePath: string;
@@ -510,6 +649,74 @@ function buildTrustedOpaqueExactMatchSpec(input: {
       evaluationContract: createOpaqueFileEvaluationContract({
         extension: ".py",
         mime: "text/x-python",
+      }),
+      policies: {
+        coverage_policy: "ignore",
+        duplicate_id_policy: "ignore",
+        invalid_value_policy: "ignore",
+      },
+    }),
+    submission_contract: createOpaqueFileSubmissionContract({
+      extension: ".py",
+      mime: "text/x-python",
+    }),
+    reward: {
+      total: String(E2E_REWARD_USDC),
+      distribution: "top_3" as const,
+    },
+    deadline: input.deadlineIso,
+    dispute_window_hours: input.disputeWindowHours,
+    lab_tba: ZERO_ADDRESS,
+  };
+}
+
+function buildTrustedCodeExecutionSpec(input: {
+  promptCid: string;
+  hiddenHarnessCid: string;
+  deadlineIso: string;
+  disputeWindowHours: number;
+}) {
+  const scorerImage = resolveOfficialScorerImage("official_code_execution_v1");
+  if (!scorerImage) {
+    throw new Error("missing official code-execution scorer image");
+  }
+
+  return {
+    schema_version: 5 as const,
+    id: `e2e-code-execution-${Date.now()}`,
+    title: `E2E Code Execution ${Date.now()}`,
+    description:
+      "End-to-end Python execution flow using a hidden deterministic stdin/stdout harness bundle.",
+    domain: "other" as const,
+    type: "custom" as const,
+    artifacts: [
+      {
+        artifact_id: "artifact-prompt",
+        role: "supporting_context",
+        visibility: "public" as const,
+        uri: input.promptCid,
+        file_name: "solver_prompt.md",
+        mime_type: "text/markdown",
+      },
+      {
+        artifact_id: "artifact-hidden-harness",
+        role: "evaluation_harness",
+        visibility: "private" as const,
+        uri: input.hiddenHarnessCid,
+        file_name: "hidden_harness.zip",
+        mime_type: "application/zip",
+      },
+    ],
+    submission_privacy_mode: "sealed" as const,
+    execution: createChallengeExecution({
+      template: "official_code_execution_v1" as const,
+      scorerImage,
+      metric: "pass_rate",
+      comparator: "maximize" as const,
+      evaluationArtifactUri: input.hiddenHarnessCid,
+      evaluationContract: createOpaqueFileEvaluationContract({
+        extension: ".zip",
+        mime: "application/zip",
       }),
       policies: {
         coverage_policy: "ignore",
@@ -1435,10 +1642,58 @@ async function prepareOpaqueExactMatchScenario(
     trustedSpec,
     submissionSourcePath,
     assertProofBundle: async ({ proofCid }) => {
-      await assertOpaqueScenarioProofBundle({
+      await assertOpaqueArtifactProofBundle({
         proofCid,
         trustedSpec,
         evaluationSourcePath: hiddenReferencePath,
+        submissionSourcePath,
+      });
+    },
+  } satisfies LifecycleScenarioPrepared;
+}
+
+async function prepareCodeExecutionScenario(
+  input: LifecycleScenarioPrepareInput,
+) {
+  const codeExecutionDir = repoPath(
+    "tests",
+    "fixtures",
+    "lifecycle",
+    "code_execution",
+  );
+  const promptPath = path.join(codeExecutionDir, "solver_prompt.md");
+  const submissionSourcePath = path.join(codeExecutionDir, "sample_solution.py");
+  const harnessDir = path.join(codeExecutionDir, "harness");
+  const harnessBundle = await createLifecycleHarnessBundle(harnessDir);
+
+  const promptCid = await pinFile(promptPath, "e2e-code-execution-prompt.md");
+  const hiddenHarnessCid = await pinFile(
+    harnessBundle.bundlePath,
+    "e2e-code-execution-harness.zip",
+  );
+
+  const trustedSpec = buildTrustedCodeExecutionSpec({
+    promptCid,
+    hiddenHarnessCid,
+    deadlineIso: input.deadlineIso,
+    disputeWindowHours: input.disputeWindowHours,
+  });
+  const { publicSpecCid } = await pinChallengeSpecPair({
+    label: "code-execution",
+    trustedSpec,
+  });
+
+  return {
+    label: "code-execution",
+    publicSpecCid,
+    trustedSpec,
+    submissionSourcePath,
+    cleanup: harnessBundle.cleanup,
+    assertProofBundle: async ({ proofCid }) => {
+      await assertOpaqueArtifactProofBundle({
+        proofCid,
+        trustedSpec,
+        evaluationSourcePath: harnessBundle.bundlePath,
         submissionSourcePath,
       });
     },
@@ -1848,24 +2103,29 @@ export async function runLifecycleE2E() {
     prepareReproducibilityScenario,
     preparePredictionScenario,
     prepareOpaqueExactMatchScenario,
+    prepareCodeExecutionScenario,
   ] as const;
 
   for (const prepareScenario of prepareScenarios) {
     const latestBlock = await publicClient.getBlock();
-    const prepared = await prepareScenario({
+    const prepared: LifecycleScenarioPrepared = await prepareScenario({
       deadlineIso: new Date(
         Number(latestBlock.timestamp + BigInt(E2E_DEADLINE_SECONDS)) * 1000,
       ).toISOString(),
       disputeWindowHours: lifecycleE2EConfig.disputeWindowHours,
     });
-    await runLifecycleScenario({
-      db,
-      publicClient,
-      app,
-      accountAddress: account.address,
-      directAgent,
-      prepared,
-    });
+    try {
+      await runLifecycleScenario({
+        db,
+        publicClient,
+        app,
+        accountAddress: account.address,
+        directAgent,
+        prepared,
+      });
+    } finally {
+      await prepared.cleanup?.();
+    }
   }
 }
 
