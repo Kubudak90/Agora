@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { listOfficialScorers, parseGhcrImageReference } from "@agora/common";
 import {
   checkApiHealth,
   checkOfficialScorerRegistry,
@@ -54,33 +55,59 @@ test("doctor validates the submission sealing public key endpoint", async () => 
 });
 
 test("doctor validates official scorer tags against pinned digests", async () => {
+  const registryRows = Array.from(
+    new Map(
+      listOfficialScorers().map((entry) => [
+        entry.scorerImageTag,
+        {
+          tag: entry.scorerImageTag,
+          pinned: entry.scorerImage,
+          parsed: parseGhcrImageReference(entry.scorerImageTag),
+        },
+      ]),
+    ).values(),
+  );
+
   const detail = await checkOfficialScorerRegistry(async (_input, init) => {
     const auth = init?.headers;
     assert.ok(auth);
     const request = String(_input);
-    const digest = request.includes("gems-tabular-scorer")
-      ? "sha256:77bc19d75cb8185832f6506076215c63a33ea75c309906446333e66bf43a8bd3"
-      : request.includes("gems-ranking-scorer")
-        ? "sha256:6240d469c10c5325449e4aec584499f93397115ae1369682c5b7001a1d091582"
-        : "sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9";
+    const registryRow = registryRows.find((row) => {
+      if (!row.parsed?.imagePath || !row.parsed.tag) {
+        return false;
+      }
+      return (
+        request.includes(`repository:${row.parsed.imagePath}:pull`) ||
+        request.includes(`/v2/${row.parsed.imagePath}/manifests/${row.parsed.tag}`)
+      );
+    });
+
+    assert.ok(registryRow, `unexpected mocked doctor request: ${request}`);
+
+    if (request.includes("https://ghcr.io/token?")) {
+      return new Response(JSON.stringify({ token: "test-token" }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+        },
+      });
+    }
+
     return new Response("", {
       status: 200,
       headers: {
-        "docker-content-digest": digest,
+        "docker-content-digest": registryRow.pinned.replace(
+          /^.+@/,
+          "",
+        ),
       },
     });
   });
 
-  assert.match(
-    detail,
-    /gems-tabular-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0 -> ghcr\.io\/andymolecule\/gems-tabular-scorer@sha256:77bc19d75cb8185832f6506076215c63a33ea75c309906446333e66bf43a8bd3/,
-  );
-  assert.match(
-    detail,
-    /gems-ranking-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0 -> ghcr\.io\/andymolecule\/gems-ranking-scorer@sha256:6240d469c10c5325449e4aec584499f93397115ae1369682c5b7001a1d091582/,
-  );
-  assert.match(
-    detail,
-    /gems-match-scorer:sha-b8e40bc102b7a462d923287e984e342d015cd0e0 -> ghcr\.io\/andymolecule\/gems-match-scorer@sha256:f49cce6367ad6fe8f02ea9f65430507f13331248f50e2f87b8f3a50b0c5765a9/,
-  );
+  for (const row of registryRows) {
+    assert.match(
+      detail,
+      new RegExp(`${row.tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} -> ${row.pinned.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+    );
+  }
 });
