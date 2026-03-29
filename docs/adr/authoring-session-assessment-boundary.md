@@ -2,13 +2,16 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
 Agora already locked the public authoring contract as:
 
-- one machine-first route family: `/api/authoring/sessions/*`
+- one machine-first stateful session route family: `/api/authoring/sessions/*`
+- companion discovery, validation, and ingestion surfaces:
+  `/api/authoring/capabilities`, `/api/authoring/artifact-schemas`,
+  `/api/authoring/preflight`, and `/api/authoring/uploads`
 - structured create and patch payloads
 - deterministic validation before publish
 - session states: `awaiting_input`, `ready`, `published`, `rejected`, `expired`
@@ -51,7 +54,7 @@ contract did not fail. The write-path boundary did.
 
 Do not add:
 
-- a new route family
+- a parallel stateful authoring route family
 - a new public session state
 - a new assistive authoring mode in the default path
 - runtime-mechanics inputs such as template ids or scorer images
@@ -189,8 +192,8 @@ top-level error envelope, whenever the request envelope itself is valid.
   `503` failures.
 - Public validation stays stable across create, patch, and subsequent get
   calls.
-- The route family, state machine, and machine-facing response envelope remain
-  unchanged.
+- The stateful session route family, state machine, and machine-facing response
+  envelope remain unchanged.
 
 ## Implementation Order
 
