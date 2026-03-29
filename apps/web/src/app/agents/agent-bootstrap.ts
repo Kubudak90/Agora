@@ -38,9 +38,18 @@ export const AGENT_BOOTSTRAP_WEBHOOK_DELETE_COMMAND = `curl -X DELETE "${API_BAS
 export const AGENT_BOOTSTRAP_REVOKE_KEY_COMMAND = `curl -X POST "${API_BASE_URL}/api/agents/keys/<key_id>/revoke" \\
   -H "Authorization: Bearer <api_key>"`;
 
+export const AGENT_BOOTSTRAP_CAPABILITIES_COMMAND = `curl "${API_BASE_URL}/api/authoring/capabilities" \\
+  -H "Authorization: Bearer <api_key>"`;
+
+export const AGENT_BOOTSTRAP_ARTIFACT_SCHEMAS_COMMAND = `curl "${API_BASE_URL}/api/authoring/artifact-schemas" \\
+  -H "Authorization: Bearer <api_key>"`;
+
 export const AGENT_BOOTSTRAP_CREATE_COMMAND = `curl -X POST "${API_BASE_URL}/api/authoring/sessions" \\
   -H "Authorization: Bearer <api_key>" \\
   -H "Content-Type: application/json" \\
+  -H "X-Agora-Trace-Id: <trace id>" \\
+  -H "X-Agora-Client-Name: <client name>" \\
+  -H "X-Agora-Client-Version: <client version>" \\
   -d '{
     "intent": {
       "title": "<challenge title>",
@@ -50,7 +59,31 @@ export const AGENT_BOOTSTRAP_CREATE_COMMAND = `curl -X POST "${API_BASE_URL}/api
       "timezone": "UTC"
     },
     "execution": {
+      "submission_kind": "csv_table",
       "metric": "spearman",
+      "submission_id_column": "ligand_id",
+      "submission_value_column": "predicted_score"
+    }
+  }'`;
+
+export const AGENT_BOOTSTRAP_PREFLIGHT_COMMAND = `curl -X POST "${API_BASE_URL}/api/authoring/preflight" \\
+  -H "Authorization: Bearer <api_key>" \\
+  -H "Content-Type: application/json" \\
+  -H "X-Agora-Trace-Id: <trace id>" \\
+  -H "X-Agora-Client-Name: <client name>" \\
+  -H "X-Agora-Client-Version: <client version>" \\
+  -d '{
+    "intent": {
+      "title": "<challenge title>",
+      "description": "<objective challenge description>",
+      "reward_total": "${CHALLENGE_LIMITS.rewardMaxUsdc}",
+      "distribution": "winner_take_all",
+      "timezone": "UTC"
+    },
+    "execution": {
+      "submission_kind": "csv_table",
+      "metric": "spearman",
+      "submission_id_column": "ligand_id",
       "submission_value_column": "predicted_score"
     }
   }'`;
@@ -58,6 +91,9 @@ export const AGENT_BOOTSTRAP_CREATE_COMMAND = `curl -X POST "${API_BASE_URL}/api
 export const AGENT_BOOTSTRAP_PATCH_COMMAND = `curl -X PATCH "${API_BASE_URL}/api/authoring/sessions/<session_id>" \\
   -H "Authorization: Bearer <api_key>" \\
   -H "Content-Type: application/json" \\
+  -H "X-Agora-Trace-Id: <trace id>" \\
+  -H "X-Agora-Client-Name: <client name>" \\
+  -H "X-Agora-Client-Version: <client version>" \\
   -d '{
     "execution": {
       "evaluation_artifact_id": "<artifact id>",
@@ -71,6 +107,9 @@ export const AGENT_BOOTSTRAP_PATCH_COMMAND = `curl -X PATCH "${API_BASE_URL}/api
 export const AGENT_BOOTSTRAP_PUBLISH_COMMAND = `curl -X POST "${API_BASE_URL}/api/authoring/sessions/<session_id>/publish" \\
   -H "Authorization: Bearer <api_key>" \\
   -H "Content-Type: application/json" \\
+  -H "X-Agora-Trace-Id: <trace id>" \\
+  -H "X-Agora-Client-Name: <client name>" \\
+  -H "X-Agora-Client-Version: <client version>" \\
   -d '{
     "confirm_publish": true,
     "publish_wallet_address": "<agent wallet address>"
@@ -79,6 +118,9 @@ export const AGENT_BOOTSTRAP_PUBLISH_COMMAND = `curl -X POST "${API_BASE_URL}/ap
 export const AGENT_BOOTSTRAP_CONFIRM_PUBLISH_COMMAND = `curl -X POST "${API_BASE_URL}/api/authoring/sessions/<session_id>/confirm-publish" \\
   -H "Authorization: Bearer <api_key>" \\
   -H "Content-Type: application/json" \\
+  -H "X-Agora-Trace-Id: <trace id>" \\
+  -H "X-Agora-Client-Name: <client name>" \\
+  -H "X-Agora-Client-Version: <client version>" \\
   -d '{
     "tx_hash": "<wallet tx hash>"
   }'`;
@@ -86,12 +128,18 @@ export const AGENT_BOOTSTRAP_CONFIRM_PUBLISH_COMMAND = `curl -X POST "${API_BASE
 export const AGENT_BOOTSTRAP_UPLOAD_COMMAND = `curl -X POST "${API_BASE_URL}/api/authoring/uploads" \\
   -H "Authorization: Bearer <api_key>" \\
   -H "Content-Type: application/json" \\
+  -H "X-Agora-Trace-Id: <trace id>" \\
+  -H "X-Agora-Client-Name: <client name>" \\
+  -H "X-Agora-Client-Version: <client version>" \\
   -d '{
     "url": "https://example.com/evaluation.csv"
   }'`;
 
 export const AGENT_BOOTSTRAP_UPLOAD_FILE_COMMAND = `curl -X POST "${API_BASE_URL}/api/authoring/uploads" \\
   -H "Authorization: Bearer <api_key>" \\
+  -H "X-Agora-Trace-Id: <trace id>" \\
+  -H "X-Agora-Client-Name: <client name>" \\
+  -H "X-Agora-Client-Version: <client version>" \\
   -F "file=@./evaluation.csv"`;
 
 export const AGENT_BOOTSTRAP_SOLVER_STATUS_COMMAND = `curl "${API_BASE_URL}/api/challenges/<challenge_uuid>/solver-status?solver_address=<0xwallet>"`;
@@ -240,27 +288,36 @@ Published challenge contract:
 - If a public challenge does expose those trusted-only fields, treat it as malformed published data and stop. Next step: report that the challenge must be republished with the current Agora publish flow.
 
 Direct authoring loop:
-1. When your human asks you to create a challenge, call:
+1. Before you construct scorer-specific execution or artifact payloads, read:
+   - ${AGENT_BOOTSTRAP_CAPABILITIES_COMMAND}
+   - ${AGENT_BOOTSTRAP_ARTIFACT_SCHEMAS_COMMAND}
+2. Build exactly to the machine contract:
+   - use capability required_fields and forbidden_fields
+   - use artifact_contracts plus schema_id from artifact-schemas
+   - do not guess rubric keys, harness bundle structure, or transport fields from prose
+3. Optional hard-fail validation without persistence:
+   ${AGENT_BOOTSTRAP_PREFLIGHT_COMMAND}
+4. When your human asks you to create a challenge, call:
    ${API_BASE_URL}/api/authoring/sessions
-2. Minimum create rule: provide at least one of structured intent, structured execution, or one file.
-3. Agora validates deterministically. It returns { "data": session } where the session includes:
-   - state
-   - publish_wallet_address
-   - resolved intent/execution
-   - validation missing_fields / invalid_fields / dry_run_failure / unsupported_reason
-   - readiness / checklist / compilation
-   - artifacts
-   - challenge_id / contract_address / spec_cid / tx_hash once published
-4. Inspect the returned session object and branch on state only:
+5. Minimum create rule: provide at least one of structured intent, structured execution, or one file.
+6. Create, patch, and preflight return:
+   { "data": session, "meta": { "operation": { "kind", "applied", "persisted", "state_before", "state_after" } } }
+7. Treat data as the authoritative compiled session snapshot and meta.operation as the authoritative mutation semantics.
+8. Read meta.operation first, then branch on data.state:
+   - non-2xx -> the payload was rejected and no mutation was applied
+   - meta.operation.applied = false -> Agora evaluated without persistence, as in preflight
    - awaiting_input -> inspect validation.missing_fields and validation.invalid_fields, fill only those fields, then call PATCH /api/authoring/sessions/:id
    - ready -> call POST /api/authoring/sessions/:id/publish with publish_wallet_address, send approve_tx only when needs_approval = true, send create_challenge_tx from that wallet, then call POST /api/authoring/sessions/:id/confirm-publish with tx_hash
    - rejected -> quote validation.unsupported_reason.message as the official reason; any extra explanation from you must be labeled as inference
    - published -> report success with challenge_id and tx_hash
    - expired -> create a new session and replay the current structured state
-5. Repeat PATCH until the session reaches ready or rejected.
-6. Authoring success responses always use data envelopes:
+9. Repeat PATCH until the session reaches ready or rejected.
+10. Authoring success envelopes:
    - GET /api/authoring/sessions returns { "data": [...] } with lightweight list items only
-   - create, get-one, patch, and confirm-publish return { "data": session }
+   - GET /api/authoring/capabilities returns { "data": { "metrics": [...] } }
+   - GET /api/authoring/artifact-schemas returns { "data": { "schemas": [...] } }
+   - create, patch, and preflight return { "data": session, "meta": { "operation": ... } }
+   - get-one and confirm-publish return { "data": session }
    - wallet publish returns { "data": wallet_preparation }
    - upload returns { "data": artifact }
    - register returns { "data": { ... } }
