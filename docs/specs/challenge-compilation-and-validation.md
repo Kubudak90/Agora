@@ -1,8 +1,8 @@
-# Authoring Validity And Execution
+# Challenge Compilation and Validation
 
 > Status: Draft
 > Scope: Core validity model and execution contract for authoring.
-> Public session transport remains governed by `docs/specs/authoring-session-api.md`.
+> Public challenge-creation transport remains governed by `docs/specs/challenge-creation-api.md`.
 
 ---
 
@@ -25,6 +25,72 @@ If this model is not explicit, the system drifts into:
   resolution, and expert fallbacks
 - unclear reasoning about whether a challenge is invalid, incomplete, or just
   mapped to the wrong scorer capability
+
+### 0.1 Assessment Path
+
+Agora should never jump directly from rough intent to an on-chain publish.
+
+The safe path is:
+
+```text
+structured session state + files
+  -> deterministic assessment
+  -> typed authoring IR
+  -> deterministic compile + dry-run
+  -> challenge spec candidate
+  -> explicit publish confirmation
+```
+
+Machine-first create flow:
+
+```text
+create session -> patch structured fields -> ready -> publish
+```
+
+There is no separate public compile endpoint and no parallel authoring flow.
+
+### 0.2 What The Internal IR Must Capture
+
+The internal authoring IR is not the public API contract, but it is the durable
+interpretation layer between session state and the compiled challenge spec.
+
+It must answer:
+
+- what problem the owning agent is trying to solve
+- what solvers are expected to submit
+- how winning is measured
+- which artifacts are public versus hidden
+- which submission kind the caller intends
+- which metric and execution template resolve from that intent
+- what information is still missing
+- why Agora rejected the task if it cannot become a valid challenge
+
+The public contract must not depend on callers or read helpers reverse-
+engineering validation from internal compiler diagnostics.
+
+### 0.3 Assessment Boundary
+
+Create and patch must share one deterministic assessment boundary:
+
+```text
+transport parse
+-> merge current structured state
+-> assess authoring semantics
+-> persist resulting session snapshot
+-> return that same snapshot
+```
+
+That assessment step is authoritative for:
+
+- `resolved`
+- `validation`
+- readiness
+- compile eligibility
+- whether the session stays `awaiting_input`, becomes `ready`, or becomes
+  `rejected`
+
+Caller-correctable semantic issues belong in the persisted session validation
+result, not in top-level error envelopes and not only in compiler error text.
 
 ## 1. Core Principle
 
@@ -1409,8 +1475,8 @@ Only the official scorer catalog defines official runtime support.
 
 These docs should describe the same model:
 
-- `docs/specs/authoring-validity-and-execution.md`
-- `docs/specs/authoring-session-api.md`
+- `docs/specs/challenge-compilation-and-validation.md`
+- `docs/specs/challenge-creation-api.md`
 - `docs/protocol.md`
 - `docs/data-and-indexing.md`
 - `docs/architecture.md`

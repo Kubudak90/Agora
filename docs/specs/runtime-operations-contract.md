@@ -1,4 +1,4 @@
-# Runtime Release Architecture
+# Runtime Operations Contract
 
 > Status: LOCKED
 > Scope: hosted runtime ownership, release identity, health contracts, and destructive reset boundaries
@@ -13,16 +13,18 @@ Read after:
 
 ## Purpose
 
-This document locks the hosted runtime model so API, worker, and indexer keep
-one clear source of deploy ownership and one clear set of health contracts.
+This document locks the hosted runtime model so API, worker, notification
+worker, and indexer keep one clear source of deploy ownership and one clear set
+of health contracts.
 
 ---
 
 ## Canonical Hosted Model
 
-- Fly is the hosted runtime platform for API, worker orchestrator, and indexer.
-- The runtime runs as one Fly app, one image, and three process groups:
-  `app`, `worker`, `indexer`.
+- Fly is the hosted runtime platform for API, worker orchestrator,
+  notification worker, and indexer.
+- The runtime runs as one Fly app, one image, and four process groups:
+  `app`, `worker`, `notifications`, `indexer`.
 - Shared production runs in the Fly `sin` primary region unless an explicit
   cutover says otherwise.
 - Vercel remains the hosted web platform.
@@ -44,7 +46,7 @@ should not depend on ad hoc local laptop deploys.
 ## Design Goals
 
 1. Hosted runtime ownership is obvious.
-2. API, worker, and indexer share one release identity.
+2. API, worker, notification worker, and indexer share one release identity.
 3. Liveness and readiness stay separate.
 4. Failed or unready API candidates must not take over worker runtime control.
 5. Schema rebuilds remain explicit and destructive.
@@ -56,7 +58,8 @@ should not depend on ad hoc local laptop deploys.
 ## Non-Goals
 
 - reintroducing a second runtime control plane
-- deploying API, worker, and indexer from separate hosted providers
+- deploying API, worker, notification worker, and indexer from separate hosted
+  providers
 - making destructive schema reset automatic
 - weakening the worker runtime fence
 
@@ -86,11 +89,12 @@ Rules:
 
 - `/healthz` is the platform liveness route.
 - `/api/health` is the canonical hosted readiness route.
-- `/api/worker-health` and `/api/indexer-health` remain the hosted detail
-  routes.
+- `/api/worker-health`, `/api/notification-health`, and
+  `/api/indexer-health` remain the hosted detail routes.
 - Deploy routing should depend on `/healthz`.
 - Hosted verification should depend on `/api/health`,
-  `/api/worker-health`, and `/api/indexer-health`.
+  `/api/worker-health`, `/api/notification-health`, and
+  `/api/indexer-health`.
 
 ### Worker Fence
 
@@ -168,7 +172,8 @@ flowchart TB
 3. `Verify Runtime`
    - wait for the expected API release
    - verify schema compatibility
-   - verify API, worker, and indexer health plus release alignment
+   - verify API, worker, notification, and indexer health plus release
+     alignment
 4. `Hosted Smoke`
    - optional funded end-to-end lane
 
@@ -208,7 +213,8 @@ Repo responsibilities:
   [deploy-fly-runtime.yml](/Users/changyuesin/Agora/.github/workflows/deploy-fly-runtime.yml).
 - Keep hosted API URL and worker internal URL derived from the Fly app name.
 - Do not hand-edit long-lived runtime identity secrets on the platform.
-- Do not split API, worker, and indexer across different hosted deploy owners.
+- Do not split API, worker, notification worker, and indexer across different
+  hosted deploy owners.
 - Do not keep a dormant second hosted runtime provider around after cutover.
 
 ---
@@ -220,7 +226,8 @@ If a release fails:
 1. `/healthz` failing means the platform should not route traffic.
 2. `/api/health` failing means the runtime is alive but not ready.
 3. `/api/worker-health` failing means scoring is degraded.
-4. `/api/indexer-health` failing means chain projection is degraded.
+4. `/api/notification-health` failing means payout notification delivery is degraded.
+5. `/api/indexer-health` failing means chain projection is degraded.
 
 If hosted verification reports schema incompatibility and a destructive rebuild
 is acceptable, run `pnpm reset-bomb:testnet`. Otherwise revert or fix the

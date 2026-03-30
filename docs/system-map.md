@@ -1,12 +1,12 @@
-# Agora System Anatomy — Current Cut
+# Agora System Map
 
 ## Purpose
 
 A bottom-up walkthrough of the current Agora stack after the session-first
 authoring cutover.
 
-This document is descriptive, not normative. The locked public authoring
-contract lives in [specs/authoring-session-api.md](specs/authoring-session-api.md).
+This document is descriptive, not normative. The locked public challenge-creation
+contract lives in [specs/challenge-creation-api.md](specs/challenge-creation-api.md).
 
 ## Audience
 

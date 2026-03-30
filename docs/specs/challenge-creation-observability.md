@@ -1,15 +1,15 @@
-# Authoring Telemetry And Conversation Observability
+# Challenge Creation Observability
 
 > Status: Locked internal contract
-> Scope: Internal telemetry for authoring-session rollouts, cross-ledger run
+> Scope: Internal telemetry for challenge-creation rollouts, cross-ledger run
 > debugging, and operator analytics.
-> Public session API contract remains governed by `docs/specs/authoring-session-api.md`.
+> Public challenge-creation API contract remains governed by `docs/specs/challenge-creation-api.md`.
 
 ---
 
 ## 0. Intent
 
-Agora needs one internal telemetry model for the authoring flow that is good
+Agora needs one internal telemetry model for the challenge-creation flow that is good
 enough for pilot releases to multiple agents.
 
 This telemetry must let operators answer:

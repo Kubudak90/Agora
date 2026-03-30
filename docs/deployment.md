@@ -11,14 +11,14 @@ Operators and engineers responsible for deploying Agora to testnet or production
 ## Read this after
 
 - [Architecture](architecture.md) — system overview
-- [specs/runtime-release-architecture.md](specs/runtime-release-architecture.md) — locked release, health, and ingress architecture
+- [specs/runtime-operations-contract.md](specs/runtime-operations-contract.md) — locked release, health, and ingress architecture
 - [Protocol](protocol.md) — contract lifecycle and settlement rules
 - [Operations](operations.md) — day-to-day operations, monitoring, and incident response
-- [specs/authoring-session-api.md](specs/authoring-session-api.md) — locked session-first authoring contract
+- [specs/challenge-creation-api.md](specs/challenge-creation-api.md) — locked agent challenge-creation contract
 
 ## Source of truth
 
-This doc is authoritative for: pre-launch checklists, deployment procedures, rollback criteria, contract deployment, external cutover checklists, and worker recovery scripts. It is NOT authoritative for: future-state runtime release architecture (see [specs/runtime-release-architecture.md](specs/runtime-release-architecture.md)), day-to-day operations, health monitoring, incident playbooks, or service startup (see [Operations](operations.md)).
+This doc is authoritative for: pre-launch checklists, deployment procedures, rollback criteria, contract deployment, external cutover checklists, hosted Fly rollout details, and worker recovery scripts. It is NOT authoritative for: future-state runtime invariants (see [specs/runtime-operations-contract.md](specs/runtime-operations-contract.md)), day-to-day operations, health monitoring, incident playbooks, or service startup (see [Operations](operations.md)).
 
 ## Summary
 
@@ -26,7 +26,6 @@ This doc is authoritative for: pre-launch checklists, deployment procedures, rol
 - Cutover requires coordinated env updates, DB reset, factory deploy, and reindex
 - Fly now owns the live runtime deployment for API, notification worker, indexer, and worker orchestrator
 - Shared production Fly runtime uses `sin` as the primary region
-- The canonical hosted runtime runbook is [docs/fly-runtime-cutover.md](fly-runtime-cutover.md)
 - GitHub workflows and local operator commands verify hosted runtime readiness; deploy ownership stays explicit and Fly-backed
 - `reset-bomb:testnet` is the destructive admin-only lane for explicit hosted schema rebuilds
 - `verify:runtime` is the read-only hosted gate
@@ -34,6 +33,32 @@ This doc is authoritative for: pre-launch checklists, deployment procedures, rol
 - `smoke:hosted` is the separate funded operator lane
 - Rollback if API health, indexer lag, DB consistency, or scoring verification fails
 - External cutover covers GitHub, Vercel, API/runtime services, executor runtime, chain addresses, image registry, DNS, and operator machines
+
+### Hosted Fly Runtime
+
+The hosted runtime model is intentionally simple:
+
+- one Fly app
+- one Docker image
+- four process groups: `app`, `worker`, `notifications`, `indexer`
+- Vercel owns the web app
+- the executor stays on separate Docker-capable infrastructure
+
+The canonical hosted deployment path is:
+
+1. `CI`
+2. `Deploy Fly Runtime`
+3. `Verify Runtime`
+4. optional `Hosted Smoke`
+
+Repo-native deploy assets live in:
+
+- [fly.toml](/Users/changyuesin/Agora/fly.toml)
+- [Dockerfile](/Users/changyuesin/Agora/Dockerfile)
+- [.github/workflows/deploy-fly-runtime.yml](/Users/changyuesin/Agora/.github/workflows/deploy-fly-runtime.yml)
+- [scripts/fly/deploy-runtime.mjs](/Users/changyuesin/Agora/scripts/fly/deploy-runtime.mjs)
+- [scripts/fly/shared.mjs](/Users/changyuesin/Agora/scripts/fly/shared.mjs)
+- [scripts/fly/sync-secrets.mjs](/Users/changyuesin/Agora/scripts/fly/sync-secrets.mjs)
 
 ---
 
@@ -48,7 +73,7 @@ This doc is authoritative for: pre-launch checklists, deployment procedures, rol
 7. If sealed submissions are enabled, set the submission sealing env vars in API and worker orchestrator.
 8. Set `AGORA_AGENT_NOTIFICATION_MASTER_KEY` anywhere the notification worker or webhook-management API can run. For Fly, keep it in GitHub Actions secrets too; the canonical deploy lane now hard-fails if that secret is missing.
 9. Set `AGORA_CORS_ORIGINS` (comma-separated exact origins).
-10. Ensure `/api/health`, `/api/worker-health`, and `/api/indexer-health` expose a stable runtime version and a non-ambiguous `identitySource`. For shared hosted services, prefer `AGORA_EXPECT_RELEASE_METADATA=true` once baked metadata or provider git metadata is confirmed to be present.
+10. Ensure `/api/health`, `/api/worker-health`, `/api/notification-health`, and `/api/indexer-health` expose a stable runtime version and a non-ambiguous `identitySource`. For shared hosted services, prefer `AGORA_EXPECT_RELEASE_METADATA=true` once baked metadata or provider git metadata is confirmed to be present.
 11. Keep `AGORA_REQUIRE_PINNED_PRESET_DIGESTS=true`. Official GHCR scorer packages should be public; if they are not public yet, set `AGORA_GHCR_TOKEN` anywhere digest resolution runs and make sure the executor host can still `docker pull` them.
 12. Build and run preflight:
 
@@ -80,8 +105,9 @@ This repo now ships five explicit runtime lanes:
 - `pnpm verify:runtime`: non-destructive hosted verification. Assumes Fly
   already rolled out the current `main` change through the canonical deploy path,
   waits for `/api/health` to be healthy, `/api/worker-health` to show healthy
-  workers on the active API runtime, `/api/indexer-health` to report the same
-  runtime identity, and stops there.
+  workers on the active API runtime, `/api/notification-health` to confirm
+  notification readiness, `/api/indexer-health` to report the same runtime
+  identity, and stops there.
 - `pnpm reset-bomb:testnet`: destructive admin lane. Uses
   `AGORA_SUPABASE_ADMIN_DB_URL` to reset the Supabase schema, reapplies the
   single baseline, reloads the PostgREST cache, then runs the hosted runtime
@@ -161,7 +187,8 @@ Fly deployment checks before production cutover:
   1. merge or push the intended runtime change to `main`
   2. let `Deploy Fly Runtime` roll out the Fly runtime app
   3. let `Verify Runtime` wait for the intended API release and check hosted
-     schema compatibility plus `/api/health`, `/api/worker-health`, and `/api/indexer-health`
+     schema compatibility plus `/api/health`, `/api/worker-health`,
+     `/api/notification-health`, and `/api/indexer-health`
   4. if verification reports schema incompatibility and a destructive rebuild
      is acceptable, run `pnpm reset-bomb:testnet` or the manual workflow
   5. run `pnpm smoke:hosted` only when you intentionally want the funded
@@ -236,7 +263,7 @@ This section covers non-code work for deployment across hosted systems.
 
 - Set the API environment to `AGORA_*` names only.
 - `AGORA_CORS_ORIGINS` matches frontend origins.
-- `AGORA_RUNTIME_VERSION` is an optional override. API, worker orchestrator, and indexer processes launched through `scripts/run-node-with-root-env.mjs` use build metadata or platform git metadata when available and otherwise fall back to a best-effort runtime version such as `dev`.
+- `AGORA_RUNTIME_VERSION` is an optional override. API, worker orchestrator, notification-worker, and indexer processes launched through `scripts/run-node-with-root-env.mjs` use build metadata or platform git metadata when available and otherwise fall back to a best-effort runtime version such as `dev`.
 - `AGORA_RELEASE_ID` and `AGORA_RELEASE_GIT_SHA` should normally be stamped by the Fly deploy workflow. Do not hand-edit them on the platform unless you intentionally accept a manual metadata override.
 - `AGORA_SUPABASE_ADMIN_DB_URL` is bootstrap-only. Do not inject it into the
   long-running runtime services unless an explicit admin command needs it.

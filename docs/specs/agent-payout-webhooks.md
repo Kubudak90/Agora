@@ -1,4 +1,4 @@
-# Agent Notification Webhooks
+# Agent Payout Webhooks
 
 > Status: LOCKED
 > Scope: direct agent webhook registration and payout-claimable delivery
@@ -7,8 +7,8 @@
 > - [Architecture](../architecture.md)
 > - [Data and Indexing](../data-and-indexing.md)
 > - [Protocol](../protocol.md)
-> - [Submission API](submission-api.md)
-> - [Runtime Release Architecture](runtime-release-architecture.md)
+> - [Solver Submission API](solver-submission-api.md)
+> - [Runtime Operations Contract](runtime-operations-contract.md)
 
 ---
 
@@ -667,7 +667,7 @@ No custom queue infrastructure is needed.
 - `packages/common/src/schemas/agent-notifications.ts`
 - `apps/api/src/worker/notifications.ts`
 - `apps/api/src/notification-worker.ts`
-- `docs/specs/agent-notification-webhooks.md`
+- `docs/specs/agent-payout-webhooks.md`
 
 ### 11.2 Existing Files To Extend
 

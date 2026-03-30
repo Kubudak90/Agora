@@ -6,10 +6,10 @@
 
 Read after:
 
-- [Machine Contract Principles](machine-contract-principles.md)
-- [Authoring Validity, Runtime, And Template Registry](authoring-validity-and-execution.md)
-- [Authoring Session API](authoring-session-api.md)
-- [Submission API](submission-api.md)
+- [Contract Boundary Rules](contract-boundary-rules.md)
+- [Challenge Compilation and Validation](challenge-compilation-and-validation.md)
+- [Challenge Creation API](challenge-creation-api.md)
+- [Solver Submission API](solver-submission-api.md)
 
 ---
 
@@ -52,10 +52,10 @@ Replace the stale spec center before changing code.
 ### Actions
 
 1. Lock:
-   - `docs/specs/machine-contract-principles.md`
-   - `docs/specs/authoring-validity-and-execution.md`
-   - `docs/specs/authoring-session-api.md`
-   - `docs/specs/submission-api.md`
+   - `docs/specs/contract-boundary-rules.md`
+   - `docs/specs/challenge-compilation-and-validation.md`
+   - `docs/specs/challenge-creation-api.md`
+   - `docs/specs/solver-submission-api.md`
    - `docs/specs/machine-contract-migration.md`
 2. Update `docs/README.md` so these are the active authoritative docs.
 3. Mark older audit/cutover docs as historical if they remain in the repo.
@@ -460,7 +460,7 @@ Objective:
   storing raw chain-of-thought
 
 Primary files:
-- `docs/specs/authoring-observability.md`
+- `docs/specs/challenge-creation-observability.md`
 - `packages/common/src/schemas/authoring-observability.ts`
 - `packages/db/supabase/migrations/`
 - `packages/db/src/queries/authoring-sessions.ts`

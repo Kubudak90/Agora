@@ -1,4 +1,4 @@
-# Machine Contract Principles
+# Contract Boundary Rules
 
 > Status: LOCKED
 > Scope: Machine-facing contract rules, scorer-registry rules, and migration
@@ -296,10 +296,10 @@ These principles imply the following near-term design decisions:
 
 The new spec set consists of:
 
-- `docs/specs/machine-contract-principles.md`
-- `docs/specs/authoring-validity-and-execution.md`
-- `docs/specs/authoring-session-api.md`
-- `docs/specs/submission-api.md`
+- `docs/specs/contract-boundary-rules.md`
+- `docs/specs/challenge-compilation-and-validation.md`
+- `docs/specs/challenge-creation-api.md`
+- `docs/specs/solver-submission-api.md`
 - `docs/specs/machine-contract-migration.md`
 
 If older authoring/session cutover documents conflict with this set, the newer

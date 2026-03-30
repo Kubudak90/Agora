@@ -12,7 +12,7 @@ Engineers writing or running tests. Operators validating deployments.
 
 - [Architecture](architecture.md) — system overview
 - [Operations](operations.md) — day-to-day service operations
-- [specs/authoring-session-api.md](specs/authoring-session-api.md) — locked session-first authoring contract
+- [specs/challenge-creation-api.md](specs/challenge-creation-api.md) — locked challenge-creation contract
 
 ## Source of truth
 

@@ -11,15 +11,15 @@ Operators and engineers responsible for running Agora in testnet or production e
 ## Read this after
 
 - [Architecture](architecture.md) — system overview
-- [specs/runtime-release-architecture.md](specs/runtime-release-architecture.md) — locked release, health, and ingress architecture
-- [specs/authoring-session-api.md](specs/authoring-session-api.md) — locked session-first authoring contract
+- [specs/runtime-operations-contract.md](specs/runtime-operations-contract.md) — locked release, health, and ingress architecture
+- [specs/challenge-creation-api.md](specs/challenge-creation-api.md) — locked agent challenge-creation contract
 - [Protocol](protocol.md) — contract lifecycle and settlement rules
 - [Data and Indexing](data-and-indexing.md) — DB schema and indexer behavior
 - [Deployment](deployment.md) — deploy, cutover, and rollback procedures
 
 ## Source of truth
 
-This doc is authoritative for: service startup, monitoring, incident response, scoring limits, indexer operations, and runtime recovery. It is NOT authoritative for: deployment procedures, cutover checklists (see [Deployment](deployment.md)), future-state runtime release architecture (see [specs/runtime-release-architecture.md](specs/runtime-release-architecture.md)), smart contract logic, sealed submission format internals, or database schema. For the privacy model itself, see [Submission Privacy](submission-privacy.md).
+This doc is authoritative for: service startup, monitoring, incident response, scoring limits, indexer operations, and runtime recovery. It is NOT authoritative for: deployment procedures, cutover checklists (see [Deployment](deployment.md)), future-state runtime invariants (see [specs/runtime-operations-contract.md](specs/runtime-operations-contract.md)), smart contract logic, sealed submission format internals, or database schema. For the privacy model itself, see [Submission Privacy](submission-privacy.md).
 
 ## Summary
 
@@ -32,6 +32,33 @@ This doc is authoritative for: service startup, monitoring, incident response, s
 - Worker publishes readiness via `worker_runtime_state`, only claims jobs while `ready=true`, and uses a scorer execution backend (`local_docker` in dev, `remote_http` in production)
 - Health monitoring via `/api/health`, `/api/indexer-health`, `/api/worker-health`, `/api/notification-health`, `agora doctor`, and notification delivery logs/outbox state
 - API, worker, executor, and indexer emit structured JSON logs. HTTP surfaces return `x-request-id`; include that header when tracing a failed request across logs or Sentry.
+
+---
+
+## Feature Gates
+
+Agora should run in `v0 core mode` by default.
+
+Keep this set unless you are intentionally enabling non-core product surface
+area:
+
+```bash
+AGORA_ENABLE_NON_CORE_FEATURES=false
+```
+
+When that master flag stays `false`, non-core feature flags are treated as off
+even if they are individually set.
+
+Current gated non-core flags:
+
+- `AGORA_X402_ENABLED`
+- `AGORA_X402_REPORT_ONLY`
+
+Use the gate the simple way:
+
+- default production and normal testnet operation: keep it `false`
+- targeted non-core rollout: set `AGORA_ENABLE_NON_CORE_FEATURES=true`, then
+  explicitly enable only the feature-specific flags you want
 
 ---
 

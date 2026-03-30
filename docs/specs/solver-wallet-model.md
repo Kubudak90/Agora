@@ -1,4 +1,4 @@
-# Solver Wallet Compatibility Spec
+# Solver Wallet Model
 
 > Status: Draft 0 for alignment
 > Date: March 24, 2026

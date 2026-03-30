@@ -1,4 +1,4 @@
-# Submission API
+# Solver Submission API
 
 > Status: LOCKED
 > Scope: Agent auth, solver submission registration/finalization, submission
@@ -6,8 +6,8 @@
 
 Read after:
 
-- [Machine Contract Principles](machine-contract-principles.md)
-- [Authoring Session API](authoring-session-api.md)
+- [Contract Boundary Rules](contract-boundary-rules.md)
+- [Challenge Creation API](challenge-creation-api.md)
 
 ---
 
@@ -599,7 +599,7 @@ Authoring and submission must therefore agree on:
 
 ## 11. Relationship To Other Specs
 
-- [Authoring Session API](authoring-session-api.md) defines how the challenge is
+- [Challenge Creation API](challenge-creation-api.md) defines how the challenge is
   created.
 - [Submission Privacy](../submission-privacy.md) defines the sealed envelope and
   privacy boundary details.

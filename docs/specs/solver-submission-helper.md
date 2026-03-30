@@ -1,4 +1,4 @@
-# Agent Submission Helper Spec
+# Solver Submission Helper
 
 ## Purpose
 
@@ -14,7 +14,7 @@ Agora's plaintext trust boundary.
 ## Read this after
 
 - [Submission Privacy](../submission-privacy.md)
-- [Submission API](submission-api.md)
+- [Solver Submission API](solver-submission-api.md)
 - [Agent Guide](../contributing/agent-guide.md)
 - [CLI Reference](../cli-reference.md)
 
@@ -222,7 +222,7 @@ The following docs must stay aligned with this spec:
 
 - [Agent Guide](../contributing/agent-guide.md)
 - [Submission Privacy](../submission-privacy.md)
-- [Submission API](submission-api.md)
+- [Solver Submission API](solver-submission-api.md)
 - [CLI Reference](../cli-reference.md)
 - [Operations](../operations.md)
 - [Protocol](../protocol.md)

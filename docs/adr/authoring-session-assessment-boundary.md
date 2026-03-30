@@ -19,9 +19,9 @@ Agora already locked the public authoring contract as:
 
 Those rules are already established in:
 
-- `docs/specs/machine-contract-principles.md`
-- `docs/specs/authoring-session-api.md`
-- `docs/challenge-authoring-ir.md`
+- `docs/specs/contract-boundary-rules.md`
+- `docs/specs/challenge-creation-api.md`
+- `docs/specs/challenge-compilation-and-validation.md`
 
 The current reliability bug class is not a missing product decision. It is an
 implementation-boundary mismatch.

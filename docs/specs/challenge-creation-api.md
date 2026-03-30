@@ -1,4 +1,4 @@
-# Authoring Session API - Agent-Only Locked Spec
+# Challenge Creation API
 
 > Status: LOCKED
 > Scope: direct agent authoring only
