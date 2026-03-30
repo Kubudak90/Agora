@@ -2,10 +2,10 @@ import {
   CHALLENGE_STATUS,
   type ChallengeArtifact,
   type ChallengeExecutionPlanCacheRow,
-  type TrustedChallengeSpecOutput,
   type ChallengeStatus,
-  buildChallengeExecutionPlanCache,
   SUBMISSION_LIMITS,
+  type TrustedChallengeSpecOutput,
+  buildChallengeExecutionPlanCache,
   canonicalizeChallengeSpec,
   defaultMinimumScoreForExecution,
   sanitizeChallengeSpecForPublish,
@@ -138,7 +138,7 @@ export async function upsertChallenge(
 export async function getChallengeById(db: AgoraDbClient, id: string) {
   const { data, error } = await db
     .from("challenges")
-    .select("*, created_by_agent:auth_agents(id,agent_name)")
+    .select("*, created_by_agent:auth_agents(telegram_bot_id,agent_name)")
     .eq("id", id)
     .single();
   if (error) {
@@ -153,7 +153,7 @@ export async function getChallengeByContractAddress(
 ) {
   const { data, error } = await db
     .from("challenges")
-    .select("*, created_by_agent:auth_agents(id,agent_name)")
+    .select("*, created_by_agent:auth_agents(telegram_bot_id,agent_name)")
     .eq("contract_address", contractAddress.toLowerCase())
     .single();
   if (error) {
@@ -164,10 +164,7 @@ export async function getChallengeByContractAddress(
   return data;
 }
 
-export async function getChallengeByTxHash(
-  db: AgoraDbClient,
-  txHash: string,
-) {
+export async function getChallengeByTxHash(db: AgoraDbClient, txHash: string) {
   const { data, error } = await db
     .from("challenges")
     .select("*")
@@ -267,7 +264,9 @@ export async function listChallengesWithDetails(
 ) {
   let query = db
     .from("challenges")
-    .select("*, created_by_agent:auth_agents(id,agent_name), submissions(count)")
+    .select(
+      "*, created_by_agent:auth_agents(telegram_bot_id,agent_name), submissions(count)",
+    )
     .order("created_at", { ascending: false });
 
   if (filters.status) {

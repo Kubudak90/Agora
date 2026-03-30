@@ -74,6 +74,26 @@ function classifyDeliveryFailure(error: unknown) {
   return { retriable: true, message: String(error) };
 }
 
+function ensureNotificationFailureNextAction(
+  message: string,
+  nextAction: string,
+) {
+  return message.includes("Next step:")
+    ? message
+    : `${message} Next step: ${nextAction}`;
+}
+
+function classifyNotificationPreparationFailure(error: unknown) {
+  const message =
+    error instanceof Error
+      ? error.message
+      : `Notification delivery failed: ${String(error)}`;
+  return ensureNotificationFailureNextAction(
+    message,
+    "Verify AGORA_AGENT_NOTIFICATION_MASTER_KEY matches the key used when the webhook was registered, or rotate the webhook signing secret and retry.",
+  );
+}
+
 function startNotificationLeaseHeartbeat(
   db: ReturnType<typeof createSupabaseClient>,
   notification: AgentNotificationOutboxRow,
@@ -161,18 +181,36 @@ async function postAgentNotification(input: {
   }
 }
 
-async function deliverNotification(
+interface NotificationDeliveryDeps {
+  getEndpoint?: typeof getAgentNotificationEndpointById;
+  markDelivered?: typeof markAgentNotificationDelivered;
+  markFailed?: typeof markAgentNotificationFailed;
+  readRuntimeConfig?: typeof readAgentNotificationRuntimeConfig;
+  decryptSigningSecret?: typeof decryptAgentNotificationSigningSecret;
+  postNotification?: typeof postAgentNotification;
+  log?: WorkerLogFn;
+}
+
+export async function deliverNotification(
   db: ReturnType<typeof createSupabaseClient>,
   notification: AgentNotificationOutboxRow,
   workerId: string,
   leaseGuard: { hasLostLease: () => boolean },
+  deps: NotificationDeliveryDeps = {},
 ) {
-  const endpoint = await getAgentNotificationEndpointById(
-    db,
-    notification.endpoint_id,
-  );
+  const getEndpoint = deps.getEndpoint ?? getAgentNotificationEndpointById;
+  const markDelivered = deps.markDelivered ?? markAgentNotificationDelivered;
+  const markFailed = deps.markFailed ?? markAgentNotificationFailed;
+  const readRuntimeConfig =
+    deps.readRuntimeConfig ?? readAgentNotificationRuntimeConfig;
+  const decryptSigningSecret =
+    deps.decryptSigningSecret ?? decryptAgentNotificationSigningSecret;
+  const postNotification = deps.postNotification ?? postAgentNotification;
+  const logDelivery = deps.log ?? log;
+
+  const endpoint = await getEndpoint(db, notification.endpoint_id);
   if (!endpoint) {
-    await markAgentNotificationFailed(db, {
+    await markFailed(db, {
       notificationId: notification.id,
       endpointId: notification.endpoint_id,
       errorMessage:
@@ -185,7 +223,7 @@ async function deliverNotification(
   }
 
   if (endpoint.status !== "active") {
-    await markAgentNotificationFailed(db, {
+    await markFailed(db, {
       notificationId: notification.id,
       endpointId: endpoint.id,
       errorMessage:
@@ -197,15 +235,36 @@ async function deliverNotification(
     return;
   }
 
-  const runtime = readAgentNotificationRuntimeConfig();
-  const signingSecret = decryptAgentNotificationSigningSecret(
-    endpoint.signing_secret_ciphertext,
-    runtime.masterKey,
-  );
-  const body = JSON.stringify(notification.payload_json);
+  let signingSecret: string;
+  let body: string;
+  try {
+    const runtime = readRuntimeConfig();
+    signingSecret = decryptSigningSecret(
+      endpoint.signing_secret_ciphertext,
+      runtime.masterKey,
+    );
+    body = JSON.stringify(notification.payload_json);
+  } catch (error) {
+    const errorMessage = classifyNotificationPreparationFailure(error);
+    logDelivery("warn", "Notification delivery preparation failed", {
+      notificationId: notification.id,
+      endpointId: endpoint.id,
+      workerId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    await markFailed(db, {
+      notificationId: notification.id,
+      endpointId: endpoint.id,
+      errorMessage,
+      attempts: notification.attempts,
+      maxAttempts: notification.max_attempts,
+      permanent: true,
+    });
+    return;
+  }
 
   try {
-    const response = await postAgentNotification({
+    const response = await postNotification({
       url: endpoint.webhook_url,
       body,
       eventType: notification.event_type,
@@ -222,7 +281,7 @@ async function deliverNotification(
     }
 
     if (response.ok) {
-      await markAgentNotificationDelivered(db, {
+      await markDelivered(db, {
         notificationId: notification.id,
         endpointId: endpoint.id,
       });
@@ -230,7 +289,7 @@ async function deliverNotification(
     }
 
     const message = `Notification webhook returned HTTP ${response.status}.`;
-    await markAgentNotificationFailed(db, {
+    await markFailed(db, {
       notificationId: notification.id,
       endpointId: endpoint.id,
       errorMessage: message,
@@ -243,7 +302,7 @@ async function deliverNotification(
     });
   } catch (error) {
     const classified = classifyDeliveryFailure(error);
-    await markAgentNotificationFailed(db, {
+    await markFailed(db, {
       notificationId: notification.id,
       endpointId: endpoint.id,
       errorMessage: classified.message,

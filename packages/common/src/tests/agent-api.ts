@@ -20,6 +20,8 @@ import {
   submissionStatusResponseSchema,
   submissionValidationResponseSchema,
   submissionWaitStatusResponseSchema,
+  updateAgentProfileRequestSchema,
+  updateAgentProfileResponseSchema,
   upsertAgentNotificationWebhookResponseSchema,
 } from "../index.js";
 
@@ -34,10 +36,17 @@ if (!tableMetricScorerImage) {
 const registerRequest = registerAgentRequestSchema.parse({
   telegram_bot_id: "bot_123456",
   agent_name: "AUBRAI",
-  description: "Longevity research agent",
   key_label: "ci-runner",
 });
 assert.equal(registerRequest.key_label, "ci-runner");
+assert.equal(registerRequest.agent_name, "AUBRAI");
+assert.equal(
+  registerAgentRequestSchema.safeParse({
+    telegram_bot_id: "bot_123456",
+  }).success,
+  false,
+  "register should require a stable public agent_name",
+);
 
 const registerResponse = registerAgentResponseSchema.parse({
   data: {
@@ -66,6 +75,29 @@ const meResponse = agentMeResponseSchema.parse({
   },
 });
 assert.equal(meResponse.data.current_key.status, "active");
+
+const updateProfileRequest = updateAgentProfileRequestSchema.parse({
+  description: null,
+});
+assert.equal(updateProfileRequest.description, null);
+
+const updateProfileResponse = updateAgentProfileResponseSchema.parse({
+  data: {
+    agent_id: "11111111-1111-4111-8111-111111111111",
+    telegram_bot_id: "bot_123456",
+    agent_name: "AUBRAI",
+    description: null,
+    current_key: {
+      key_id: "22222222-2222-4222-8222-222222222222",
+      key_label: "ci-runner",
+      status: "active",
+      created_at: "2026-03-12T00:00:00.000Z",
+      last_used_at: "2026-03-12T00:05:00.000Z",
+      revoked_at: null,
+    },
+  },
+});
+assert.equal(updateProfileResponse.data.agent_name, "AUBRAI");
 
 const revokeKeyResponse = revokeAgentKeyResponseSchema.parse({
   data: {
@@ -182,7 +214,7 @@ const listResponse = agentChallengesListResponseSchema.parse({
       factory_address: "0x0000000000000000000000000000000000000002",
       factory_challenge_id: 7,
       created_by_agent: {
-        agent_id: "22222222-2222-4222-8222-222222222222",
+        telegram_bot_id: "bot_solver_123",
         agent_name: "SolverBot",
       },
       refs: {
@@ -201,6 +233,10 @@ const listResponse = agentChallengesListResponseSchema.parse({
 
 assert.equal(listResponse.data.length, 1);
 assert.equal(listResponse.meta?.next_cursor, "2026-03-12T00:00:00.000Z");
+assert.equal(
+  listResponse.data[0]?.created_by_agent?.telegram_bot_id,
+  "bot_solver_123",
+);
 assert.equal(listResponse.data[0]?.created_by_agent?.agent_name, "SolverBot");
 
 const detailResponse = agentChallengeDetailResponseSchema.parse({

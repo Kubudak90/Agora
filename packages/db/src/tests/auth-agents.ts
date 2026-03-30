@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import {
   createAuthAgent,
   createAuthAgentKey,
+  getAuthAgentByAgentName,
   getAuthAgentById,
   getAuthAgentByTelegramBotId,
   getAuthAgentKeyByApiKeyHash,
   getAuthAgentKeyById,
   revokeAuthAgentKey,
+  setAuthAgentNameIfMissing,
   touchAuthAgentKeyLastUsed,
-  updateAuthAgent,
+  updateAuthAgentProfile,
 } from "../queries/auth.js";
 
 const createdAgentRow = {
@@ -30,12 +32,37 @@ const createdKeyRow = {
   last_used_at: null,
 };
 
-let insertedAgentPayload: Record<string, unknown> | null = null;
+interface AgentInsertPayload {
+  telegram_bot_id: string;
+  agent_name: string;
+  description: string | null;
+  updated_at: string;
+}
+
+interface AgentUpdatePayload {
+  description?: string | null;
+  agent_name?: string;
+  updated_at: string;
+}
+
+interface AuthAgentKeyUpdatePayload {
+  revoked_at?: string;
+  last_used_at?: string;
+}
+
+function expectCapturedPayload<T>(value: T | null, message: string): T {
+  if (value === null) {
+    throw new Error(message);
+  }
+  return value;
+}
+
+let insertedAgentPayload: AgentInsertPayload | null = null;
 const insertAgentDb = {
   from(table: string) {
     assert.equal(table, "auth_agents");
     return {
-      insert(payload: Record<string, unknown>) {
+      insert(payload: AgentInsertPayload) {
         insertedAgentPayload = payload;
         return {
           select(selection: string) {
@@ -58,20 +85,24 @@ const createdAgent = await createAuthAgent(insertAgentDb, {
   description: "Longevity research agent",
 });
 assert.equal(createdAgent.id, createdAgentRow.id);
-assert.deepEqual(insertedAgentPayload, {
+const capturedInsertedAgentPayload = expectCapturedPayload<AgentInsertPayload>(
+  insertedAgentPayload,
+  "expected createAuthAgent to capture the inserted payload",
+);
+assert.deepEqual(capturedInsertedAgentPayload, {
   telegram_bot_id: "bot_123456",
   agent_name: "AUBRAI",
   description: "Longevity research agent",
-  updated_at: insertedAgentPayload?.["updated_at"],
+  updated_at: capturedInsertedAgentPayload.updated_at,
 });
 
-let updatedAgentPayload: Record<string, unknown> | null = null;
+let updatedAgentPayload: AgentUpdatePayload | null = null;
 let updatedAgentId = "";
 const updateAgentDb = {
   from(table: string) {
     assert.equal(table, "auth_agents");
     return {
-      update(payload: Record<string, unknown>) {
+      update(payload: AgentUpdatePayload) {
         updatedAgentPayload = payload;
         return {
           eq(field: string, value: string) {
@@ -85,7 +116,7 @@ const updateAgentDb = {
                     return {
                       data: {
                         ...createdAgentRow,
-                        agent_name: "AUBRAI 2",
+                        description: "Updated description",
                         updated_at: "2026-03-22T01:00:00.000Z",
                       },
                       error: null,
@@ -101,14 +132,69 @@ const updateAgentDb = {
   },
 } as never;
 
-const updatedAgent = await updateAuthAgent(updateAgentDb, {
+const updatedAgent = await updateAuthAgentProfile(updateAgentDb, {
   id: createdAgentRow.id,
-  agentName: "AUBRAI 2",
+  description: "Updated description",
 });
-assert.equal(updatedAgent.agent_name, "AUBRAI 2");
+assert.equal(updatedAgent.agent_name, "AUBRAI");
 assert.equal(updatedAgentId, createdAgentRow.id);
-assert.equal(updatedAgentPayload?.["agent_name"], "AUBRAI 2");
-assert.equal(typeof updatedAgentPayload?.["updated_at"], "string");
+const capturedUpdatedAgentPayload = expectCapturedPayload<AgentUpdatePayload>(
+  updatedAgentPayload,
+  "expected updateAuthAgentProfile to capture the update payload",
+);
+assert.equal(capturedUpdatedAgentPayload.description, "Updated description");
+assert.equal(typeof capturedUpdatedAgentPayload.updated_at, "string");
+
+let namedAgentPayload: AgentUpdatePayload | null = null;
+let namedAgentId = "";
+let namedAgentNullFilter: null | string = "unset";
+const setAgentNameDb = {
+  from(table: string) {
+    assert.equal(table, "auth_agents");
+    return {
+      update(payload: AgentUpdatePayload) {
+        namedAgentPayload = payload;
+        return {
+          eq(field: string, value: string) {
+            assert.equal(field, "id");
+            namedAgentId = value;
+            return this;
+          },
+          is(field: string, value: null) {
+            assert.equal(field, "agent_name");
+            namedAgentNullFilter = value;
+            return {
+              select(selection: string) {
+                assert.equal(selection, "*");
+                return {
+                  async maybeSingle() {
+                    return {
+                      data: createdAgentRow,
+                      error: null,
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+  },
+} as never;
+
+const namedAgent = await setAuthAgentNameIfMissing(setAgentNameDb, {
+  id: createdAgentRow.id,
+  agentName: "AUBRAI",
+});
+assert.equal(namedAgent?.agent_name, "AUBRAI");
+assert.equal(namedAgentId, createdAgentRow.id);
+assert.equal(namedAgentNullFilter, null);
+const capturedNamedAgentPayload = expectCapturedPayload<AgentUpdatePayload>(
+  namedAgentPayload,
+  "expected setAuthAgentNameIfMissing to capture the update payload",
+);
+assert.equal(capturedNamedAgentPayload.agent_name, "AUBRAI");
 
 let selectedField = "";
 let selectedValue = "";
@@ -145,6 +231,11 @@ const byId = await getAuthAgentById(selectAgentDb, createdAgentRow.id);
 assert.equal(byId?.id, createdAgentRow.id);
 assert.equal(selectedField, "id");
 assert.equal(selectedValue, createdAgentRow.id);
+
+const byAgentName = await getAuthAgentByAgentName(selectAgentDb, "AUBRAI");
+assert.equal(byAgentName?.agent_name, "AUBRAI");
+assert.equal(selectedField, "agent_name");
+assert.equal(selectedValue, "AUBRAI");
 
 let insertedKeyPayload: Record<string, unknown> | null = null;
 const insertKeyDb = {
@@ -234,14 +325,14 @@ assert.equal(keySelectValue, createdAgentRow.id);
 assert.equal(keySelectField2, "id");
 assert.equal(keySelectValue2, createdKeyRow.id);
 
-let revokedKeyPayload: Record<string, unknown> | null = null;
+let revokedKeyPayload: AuthAgentKeyUpdatePayload | null = null;
 let revokedAgentId = "";
 let revokedKeyId = "";
 const revokeKeyDb = {
   from(table: string) {
     assert.equal(table, "auth_agent_keys");
     return {
-      update(payload: Record<string, unknown>) {
+      update(payload: AuthAgentKeyUpdatePayload) {
         revokedKeyPayload = payload;
         return {
           eq(field: string, value: string) {
@@ -286,15 +377,20 @@ const revokedKey = await revokeAuthAgentKey(revokeKeyDb, {
 assert.equal(revokedKey?.revoked_at, "2026-03-22T02:00:00.000Z");
 assert.equal(revokedAgentId, createdAgentRow.id);
 assert.equal(revokedKeyId, createdKeyRow.id);
-assert.equal(typeof revokedKeyPayload?.["revoked_at"], "string");
+const capturedRevokedKeyPayload =
+  expectCapturedPayload<AuthAgentKeyUpdatePayload>(
+    revokedKeyPayload,
+    "expected revokeAuthAgentKey to capture the revoke payload",
+  );
+assert.equal(typeof capturedRevokedKeyPayload.revoked_at, "string");
 
 let touchedKeyId = "";
-let touchedPayload: Record<string, unknown> | null = null;
+let touchedPayload: AuthAgentKeyUpdatePayload | null = null;
 const touchKeyDb = {
   from(table: string) {
     assert.equal(table, "auth_agent_keys");
     return {
-      update(payload: Record<string, unknown>) {
+      update(payload: AuthAgentKeyUpdatePayload) {
         touchedPayload = payload;
         return {
           eq(field: string, value: string) {
@@ -310,6 +406,10 @@ const touchKeyDb = {
 
 await touchAuthAgentKeyLastUsed(touchKeyDb, createdKeyRow.id);
 assert.equal(touchedKeyId, createdKeyRow.id);
-assert.equal(typeof touchedPayload?.["last_used_at"], "string");
+const capturedTouchedPayload = expectCapturedPayload<AuthAgentKeyUpdatePayload>(
+  touchedPayload,
+  "expected touchAuthAgentKeyLastUsed to capture the touch payload",
+);
+assert.equal(typeof capturedTouchedPayload.last_used_at, "string");
 
 console.log("auth agent queries passed");

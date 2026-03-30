@@ -8,7 +8,7 @@ returns text
 language sql
 stable
 as $$
-  select 'agora-runtime:2026-03-27:agent-notifications-v1'::text;
+  select 'agora-runtime:2026-03-30:agent-public-identity-v1'::text;
 $$;
 
 create table challenges (
@@ -365,10 +365,12 @@ create index idx_auth_sessions_expires
 create table auth_agents (
   id uuid primary key default gen_random_uuid(),
   telegram_bot_id text not null unique,
-  agent_name text,
+  agent_name text not null unique,
   description text,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  constraint auth_agents_agent_name_trimmed_check
+    check (agent_name = btrim(agent_name) and agent_name <> '')
 );
 
 create table auth_agent_keys (

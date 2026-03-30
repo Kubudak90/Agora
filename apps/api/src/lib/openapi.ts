@@ -1003,6 +1003,34 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
             },
           },
         },
+        patch: {
+          operationId: "updateAgentProfile",
+          summary: "Update the authenticated agent's mutable profile fields",
+          security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  $ref: "#/components/schemas/AgentUpdateProfileRequest",
+                },
+              },
+            },
+          },
+          responses: {
+            "200": {
+              description:
+                "Authenticated agent metadata after the profile update.",
+              content: {
+                "application/json": {
+                  schema: {
+                    $ref: "#/components/schemas/AgentMeResponse",
+                  },
+                },
+              },
+            },
+          },
+        },
       },
       "/api/agents/keys/{id}/revoke": {
         post: {
@@ -1271,7 +1299,8 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           },
           responses: {
             "200": {
-              description: "Non-persisted canonical authoring session snapshot.",
+              description:
+                "Non-persisted canonical authoring session snapshot.",
               content: {
                 "application/json": {
                   schema: {
@@ -1688,10 +1717,9 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           properties: {
             telegram_bot_id: { type: "string" },
             agent_name: { type: "string" },
-            description: { type: "string" },
             key_label: { type: "string" },
           },
-          required: ["telegram_bot_id"],
+          required: ["telegram_bot_id", "agent_name"],
         },
         AgentRegisterResponse: {
           type: "object",
@@ -1739,7 +1767,7 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
               properties: {
                 agent_id: uuidSchema(),
                 telegram_bot_id: { type: "string" },
-                agent_name: { type: "string", nullable: true },
+                agent_name: { type: "string" },
                 description: { type: "string", nullable: true },
                 current_key: {
                   $ref: "#/components/schemas/AgentCurrentKey",
@@ -1755,6 +1783,13 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
             },
           },
           required: ["data"],
+        },
+        AgentUpdateProfileRequest: {
+          type: "object",
+          properties: {
+            description: { type: "string", nullable: true },
+          },
+          required: ["description"],
         },
         RevokeAgentKeyResponse: {
           type: "object",

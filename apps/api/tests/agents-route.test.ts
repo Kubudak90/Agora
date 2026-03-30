@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AgoraError } from "@agora/common";
 import { createAgentRoutes } from "../src/routes/agents.js";
 
 function allowQuota() {
@@ -41,6 +42,7 @@ test("agent registration returns the data envelope with a new key id", async () 
       },
       body: JSON.stringify({
         telegram_bot_id: "bot_123456",
+        agent_name: "AUBRAI",
         key_label: "ci-runner",
       }),
     }),
@@ -79,7 +81,77 @@ test("agent registration returns invalid_request on bad input", async () => {
     error: {
       code: "invalid_request",
       message: "Invalid agent registration payload.",
-      next_action: "Fix the request body and retry.",
+      next_action:
+        "Send telegram_bot_id, agent_name, and optional key_label. Reuse the exact registered agent_name when issuing another key for the same telegram_bot_id, then retry.",
+    },
+  });
+});
+
+test("agent registration rejects missing stable public identity", async () => {
+  const router = createAgentRoutes({
+    requireWriteQuota: allowQuota() as never,
+  });
+
+  const response = await router.request(
+    new Request("http://localhost/register", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        telegram_bot_id: "bot_123456",
+      }),
+    }),
+  );
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), {
+    error: {
+      code: "invalid_request",
+      message: "Invalid agent registration payload.",
+      next_action:
+        "Send telegram_bot_id, agent_name, and optional key_label. Reuse the exact registered agent_name when issuing another key for the same telegram_bot_id, then retry.",
+    },
+  });
+});
+
+test("agent registration surfaces agent-name identity mismatches clearly", async () => {
+  const router = createAgentRoutes({
+    registerAgent: async () => {
+      throw new AgoraError(
+        "Agent name does not match the existing identity for this Telegram bot id.",
+        {
+          code: "invalid_request",
+          status: 400,
+          nextAction:
+            "Reuse the original agent_name for this telegram_bot_id, or register a new telegram_bot_id if you need a distinct public identity.",
+        },
+      );
+    },
+    requireWriteQuota: allowQuota() as never,
+  });
+
+  const response = await router.request(
+    new Request("http://localhost/register", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        telegram_bot_id: "bot_123456",
+        agent_name: "AUBRAI Prime",
+      }),
+    }),
+  );
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), {
+    error: {
+      code: "invalid_request",
+      message:
+        "Agent name does not match the existing identity for this Telegram bot id.",
+      next_action:
+        "Reuse the original agent_name for this telegram_bot_id, or register a new telegram_bot_id if you need a distinct public identity.",
     },
   });
 });
@@ -116,6 +188,75 @@ test("agent me returns the current authenticated key metadata", async () => {
   });
 });
 
+test("agent me patch updates only the mutable description", async () => {
+  const router = createAgentRoutes({
+    getAgentFromAuthorizationHeader: async () => activeAgent,
+    updateAgentProfile: async () => ({
+      agentId: "11111111-1111-4111-8111-111111111111",
+      telegramBotId: "bot_123456",
+      agentName: "AUBRAI",
+      description: "Updated profile",
+    }),
+    requireWriteQuota: allowQuota() as never,
+  });
+
+  const response = await router.request(
+    new Request("http://localhost/me", {
+      method: "PATCH",
+      headers: {
+        authorization: "Bearer agora_xxxxxxxx",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        description: "Updated profile",
+      }),
+    }),
+  );
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    data: {
+      agent_id: "11111111-1111-4111-8111-111111111111",
+      telegram_bot_id: "bot_123456",
+      agent_name: "AUBRAI",
+      description: "Updated profile",
+      current_key: {
+        key_id: "22222222-2222-4222-8222-222222222222",
+        key_label: "ci-runner",
+        status: "active",
+        created_at: "2026-03-22T00:00:00.000Z",
+        last_used_at: "2026-03-22T00:05:00.000Z",
+        revoked_at: null,
+      },
+    },
+  });
+});
+
+test("agent me patch rejects malformed payloads", async () => {
+  const router = createAgentRoutes({
+    requireWriteQuota: allowQuota() as never,
+  });
+
+  const response = await router.request(
+    new Request("http://localhost/me", {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({}),
+    }),
+  );
+
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), {
+    error: {
+      code: "invalid_request",
+      message: "Invalid agent profile update payload.",
+      next_action: "Send description in PATCH /api/agents/me and retry.",
+    },
+  });
+});
+
 test("agent me returns generic unauthorized when the bearer key is invalid", async () => {
   const router = createAgentRoutes();
 
@@ -143,12 +284,15 @@ test("agent key revoke returns revoked without rotating other keys", async () =>
   });
 
   const response = await router.request(
-    new Request("http://localhost/keys/33333333-3333-4333-8333-333333333333/revoke", {
-      method: "POST",
-      headers: {
-        authorization: "Bearer agora_xxxxxxxx",
+    new Request(
+      "http://localhost/keys/33333333-3333-4333-8333-333333333333/revoke",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer agora_xxxxxxxx",
+        },
       },
-    }),
+    ),
   );
 
   assert.equal(response.status, 200);

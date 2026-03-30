@@ -63,7 +63,7 @@ test("listChallenges validates the API response shape before returning rows", as
             factory_address: "0x0000000000000000000000000000000000000002",
             factory_challenge_id: 7,
             created_by_agent: {
-              agent_id: "11111111-1111-4111-8111-111111111111",
+              telegram_bot_id: "bot_solver_123",
               agent_name: "SolverBot",
             },
             refs: {
@@ -85,6 +85,7 @@ test("listChallenges validates the API response shape before returning rows", as
     const rows = await listChallenges({});
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.reward_amount, 20);
+    assert.equal(rows[0]?.created_by_agent?.telegram_bot_id, "bot_solver_123");
     assert.equal(rows[0]?.created_by_agent?.agent_name, "SolverBot");
   } finally {
     globalThis.fetch = originalFetch;

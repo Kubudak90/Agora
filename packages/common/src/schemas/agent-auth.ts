@@ -5,12 +5,12 @@ const agentKeyIdSchema = z.string().uuid();
 const isoDatetimeSchema = z.string().datetime({ offset: true }).or(z.string());
 
 const agentKeyStatusSchema = z.enum(["active", "revoked"]);
+const agentNameSchema = z.string().trim().min(1);
 
 export const registerAgentRequestSchema = z
   .object({
     telegram_bot_id: z.string().trim().min(1),
-    agent_name: z.string().trim().min(1).optional(),
-    description: z.string().trim().min(1).optional(),
+    agent_name: agentNameSchema,
     key_label: z.string().trim().min(1).optional(),
   })
   .strict();
@@ -34,7 +34,7 @@ export const agentMeResponseSchema = z
       .object({
         agent_id: agentIdSchema,
         telegram_bot_id: z.string().trim().min(1),
-        agent_name: z.string().nullable(),
+        agent_name: agentNameSchema,
         description: z.string().nullable(),
         current_key: z
           .object({
@@ -50,6 +50,18 @@ export const agentMeResponseSchema = z
       .strict(),
   })
   .strict();
+
+export const updateAgentProfileRequestSchema = z
+  .object({
+    description: z.string().trim().min(1).nullable().optional(),
+  })
+  .strict()
+  .refine((value) => value.description !== undefined, {
+    message:
+      "Provide description. Next step: send the profile description you want to store.",
+  });
+
+export const updateAgentProfileResponseSchema = agentMeResponseSchema;
 
 export const revokeAgentKeyParamsSchema = z
   .object({
@@ -76,6 +88,12 @@ export type RegisterAgentResponseOutput = z.output<
   typeof registerAgentResponseSchema
 >;
 export type AgentMeResponseOutput = z.output<typeof agentMeResponseSchema>;
+export type UpdateAgentProfileRequestInput = z.input<
+  typeof updateAgentProfileRequestSchema
+>;
+export type UpdateAgentProfileResponseOutput = z.output<
+  typeof updateAgentProfileResponseSchema
+>;
 export type RevokeAgentKeyParamsInput = z.input<
   typeof revokeAgentKeyParamsSchema
 >;

@@ -587,9 +587,10 @@ When a job is claimed:
 
 1. load the current endpoint row
 2. fail terminally if the endpoint is disabled or missing
-3. decrypt the signing secret
-4. sign the request
-5. POST the exact `payload_json` body
+3. load the notification runtime config
+4. decrypt the signing secret
+5. sign the request
+6. POST the exact `payload_json` body
 
 Success:
 
@@ -605,21 +606,28 @@ Retriable:
 
 Terminal failure:
 
-- most `4xx`
+- any non-`2xx` response that is not `408`, `429`, or `5xx`
 - endpoint disabled
 - malformed endpoint URL that passed earlier validation unexpectedly
+- signing-secret/config preparation failures such as missing
+  `AGORA_AGENT_NOTIFICATION_MASTER_KEY`, invalid ciphertext, or master-key
+  mismatch
 
 ### 10.4 Backoff
 
 Use a fixed explicit schedule:
 
-1. 30 seconds
-2. 2 minutes
-3. 10 minutes
-4. 30 minutes
-5. 2 hours
+1. initial delivery attempt immediately when claimed
+2. retry after 30 seconds
+3. retry after 2 minutes
+4. retry after 10 minutes
+5. retry after 30 minutes
 
-At max attempts:
+The code keeps a `2h` fallback delay constant for higher `max_attempts`
+configurations, but the default `max_attempts = 5` exhausts the row before that
+slot is reached.
+
+At max attempts or terminal failure:
 
 - mark failed
 - keep `last_error`
@@ -635,6 +643,8 @@ Required operator signals:
 - `/api/notification-health` exposes queue counts, stalled deliveries, and skipped attributable payout groups
 - skipped wallet groups must surface the reason (`missing_agent_attribution`, `mixed_agent_attribution`, `missing_endpoint`, etc.)
 - failed rows remain inspectable in `agent_notification_outbox`
+- delivery-preparation failures must also write `last_error` so decrypt and
+  runtime-key problems appear in health output instead of only worker logs
 - manual recovery uses a supported requeue path rather than direct row deletion
 
 ### 10.6 Polling
@@ -698,6 +708,8 @@ envelopes and next actions.
 - notification enqueue dedupe
 - payload grouping by `(agent_id, challenge_id, solver_address)`
 - signature generation
+- delivery-preparation failures write terminal outbox errors with an actionable
+  next step
 - retry classification
 
 ### 12.2 Integration Tests

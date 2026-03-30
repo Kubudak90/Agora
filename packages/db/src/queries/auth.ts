@@ -34,7 +34,7 @@ export interface AuthSessionRow {
 
 export interface AuthAgentInsert {
   telegramBotId: string;
-  agentName?: string | null;
+  agentName: string;
   description?: string | null;
 }
 
@@ -69,6 +69,10 @@ function normalizeOptionalText(value?: string | null) {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeRequiredText(value: string) {
+  return value.trim();
 }
 
 export async function createAuthNonce(
@@ -198,7 +202,7 @@ export async function createAuthAgent(
     .from("auth_agents")
     .insert({
       telegram_bot_id: input.telegramBotId,
-      agent_name: normalizeOptionalText(input.agentName),
+      agent_name: normalizeRequiredText(input.agentName),
       description: normalizeOptionalText(input.description),
       updated_at: now,
     })
@@ -212,11 +216,10 @@ export async function createAuthAgent(
   return data as AuthAgentRow;
 }
 
-export async function updateAuthAgent(
+export async function updateAuthAgentProfile(
   db: AgoraDbClient,
   input: {
     id: string;
-    agentName?: string | null;
     description?: string | null;
   },
 ): Promise<AuthAgentRow> {
@@ -224,9 +227,6 @@ export async function updateAuthAgent(
     updated_at: new Date().toISOString(),
   };
 
-  if (input.agentName !== undefined) {
-    patch.agent_name = normalizeOptionalText(input.agentName);
-  }
   if (input.description !== undefined) {
     patch.description = normalizeOptionalText(input.description);
   }
@@ -245,6 +245,31 @@ export async function updateAuthAgent(
   return data as AuthAgentRow;
 }
 
+export async function setAuthAgentNameIfMissing(
+  db: AgoraDbClient,
+  input: {
+    id: string;
+    agentName: string;
+  },
+): Promise<AuthAgentRow | null> {
+  const { data, error } = await db
+    .from("auth_agents")
+    .update({
+      agent_name: normalizeRequiredText(input.agentName),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", input.id)
+    .is("agent_name", null)
+    .select("*")
+    .maybeSingle();
+
+  if (error && error.code !== "PGRST116") {
+    throw new Error(`Failed to set auth agent name: ${error.message}`);
+  }
+
+  return (data as AuthAgentRow | null) ?? null;
+}
+
 export async function getAuthAgentByTelegramBotId(
   db: AgoraDbClient,
   telegramBotId: string,
@@ -257,6 +282,23 @@ export async function getAuthAgentByTelegramBotId(
 
   if (error && error.code !== "PGRST116") {
     throw new Error(`Failed to read auth agent: ${error.message}`);
+  }
+
+  return (data as AuthAgentRow | null) ?? null;
+}
+
+export async function getAuthAgentByAgentName(
+  db: AgoraDbClient,
+  agentName: string,
+): Promise<AuthAgentRow | null> {
+  const { data, error } = await db
+    .from("auth_agents")
+    .select("*")
+    .eq("agent_name", normalizeRequiredText(agentName))
+    .maybeSingle();
+
+  if (error && error.code !== "PGRST116") {
+    throw new Error(`Failed to read auth agent by name: ${error.message}`);
   }
 
   return (data as AuthAgentRow | null) ?? null;
@@ -312,7 +354,9 @@ export async function getAuthAgentKeyByApiKeyHash(
     .maybeSingle();
 
   if (error && error.code !== "PGRST116") {
-    throw new Error(`Failed to read auth agent key by API key: ${error.message}`);
+    throw new Error(
+      `Failed to read auth agent key by API key: ${error.message}`,
+    );
   }
 
   return (data as AuthAgentKeyRow | null) ?? null;
@@ -376,6 +420,8 @@ export async function touchAuthAgentKeyLastUsed(
     .eq("id", keyId);
 
   if (error) {
-    throw new Error(`Failed to update auth agent key last_used_at: ${error.message}`);
+    throw new Error(
+      `Failed to update auth agent key last_used_at: ${error.message}`,
+    );
   }
 }

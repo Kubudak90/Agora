@@ -2,10 +2,13 @@ import {
   type AgentMeResponseOutput,
   type AgentNotificationWebhookResponseOutput,
   type AgentNotificationWebhookUpsertRequestInput,
+  AgoraError,
   type DisableAgentNotificationWebhookResponseOutput,
   type RegisterAgentRequestInput,
   type RegisterAgentResponseOutput,
   type RevokeAgentKeyResponseOutput,
+  type UpdateAgentProfileRequestInput,
+  type UpdateAgentProfileResponseOutput,
   type UpsertAgentNotificationWebhookResponseOutput,
   agentMeResponseSchema,
   agentNotificationWebhookResponseSchema,
@@ -15,20 +18,24 @@ import {
   registerAgentResponseSchema,
   revokeAgentKeyParamsSchema,
   revokeAgentKeyResponseSchema,
+  updateAgentProfileRequestSchema,
+  updateAgentProfileResponseSchema,
   upsertAgentNotificationWebhookResponseSchema,
 } from "@agora/common";
 import { zValidator } from "@hono/zod-validator";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import {
   createOrUpdateAgentNotificationWebhook,
   disableAgentNotificationWebhookForAgent,
   getAgentNotificationWebhook,
 } from "../lib/agent-notifications.js";
 import {
+  type AgentProfileRecord,
   type AgentRecord,
   getAgentFromAuthorizationHeader,
   registerAgent,
   revokeAgentKey,
+  updateAgentProfile,
 } from "../lib/auth-store.js";
 import { jsonAuthoringSessionApiError } from "../lib/authoring-session-api-error.js";
 import { requireWriteQuota } from "../middleware/rate-limit.js";
@@ -38,6 +45,11 @@ interface AgentRoutesDeps {
   registerAgent?: (
     input: RegisterAgentRequestInput,
   ) => Promise<RegisterAgentResponseOutput["data"]>;
+  updateAgentProfile?: (
+    input: {
+      agentId: string;
+    } & UpdateAgentProfileRequestInput,
+  ) => Promise<AgentProfileRecord>;
   getAgentFromAuthorizationHeader?: (
     authHeader: string | undefined,
   ) => Promise<AgentRecord | null>;
@@ -61,6 +73,7 @@ interface AgentRoutesDeps {
 
 export function createAgentRoutes(deps: AgentRoutesDeps = {}) {
   const registerAgentImpl = deps.registerAgent ?? registerAgent;
+  const updateAgentProfileImpl = deps.updateAgentProfile ?? updateAgentProfile;
   const getAgentFromAuthorizationHeaderImpl =
     deps.getAgentFromAuthorizationHeader ?? getAgentFromAuthorizationHeader;
   const revokeAgentKeyImpl = deps.revokeAgentKey ?? revokeAgentKey;
@@ -79,6 +92,18 @@ export function createAgentRoutes(deps: AgentRoutesDeps = {}) {
     return getAgentFromAuthorizationHeaderImpl(authHeader);
   }
 
+  function maybeHandleAgentInvalidRequest(c: Context<ApiEnv>, error: unknown) {
+    if (error instanceof AgoraError && error.code === "invalid_request") {
+      return jsonAuthoringSessionApiError(c, {
+        status: 400,
+        code: "invalid_request",
+        message: error.message,
+        nextAction: error.nextAction ?? "Fix the request values and retry.",
+      });
+    }
+    throw error;
+  }
+
   router.post(
     "/register",
     requireWriteQuotaImpl("/api/agents/register"),
@@ -88,12 +113,18 @@ export function createAgentRoutes(deps: AgentRoutesDeps = {}) {
           status: 400,
           code: "invalid_request",
           message: "Invalid agent registration payload.",
-          nextAction: "Fix the request body and retry.",
+          nextAction:
+            "Send telegram_bot_id, agent_name, and optional key_label. Reuse the exact registered agent_name when issuing another key for the same telegram_bot_id, then retry.",
         });
       }
     }),
     async (c) => {
-      const registration = await registerAgentImpl(c.req.valid("json"));
+      const registration = await registerAgentImpl(c.req.valid("json")).catch(
+        (error) => maybeHandleAgentInvalidRequest(c, error),
+      );
+      if (registration instanceof Response) {
+        return registration;
+      }
       return c.json(
         registerAgentResponseSchema.parse({
           data: registration,
@@ -110,6 +141,15 @@ export function createAgentRoutes(deps: AgentRoutesDeps = {}) {
         code: "unauthorized",
         message: "Invalid or missing authentication.",
         nextAction: "Register at POST /api/agents/register and retry.",
+      });
+    }
+    if (!agent.agentName) {
+      return jsonAuthoringSessionApiError(c, {
+        status: 400,
+        code: "invalid_request",
+        message: "Authenticated agent is missing its stable public identity.",
+        nextAction:
+          "Re-register at POST /api/agents/register with the original telegram_bot_id and agent_name, then retry.",
       });
     }
 
@@ -132,6 +172,65 @@ export function createAgentRoutes(deps: AgentRoutesDeps = {}) {
 
     return c.json(agentMeResponseSchema.parse(payload));
   });
+
+  router.patch(
+    "/me",
+    requireWriteQuotaImpl("/api/agents/me"),
+    zValidator("json", updateAgentProfileRequestSchema, (result, c) => {
+      if (!result.success) {
+        return jsonAuthoringSessionApiError(c, {
+          status: 400,
+          code: "invalid_request",
+          message: "Invalid agent profile update payload.",
+          nextAction: "Send description in PATCH /api/agents/me and retry.",
+        });
+      }
+    }),
+    async (c) => {
+      const agent = await getAuthenticatedAgent(c.req.header("authorization"));
+      if (!agent) {
+        return jsonAuthoringSessionApiError(c, {
+          status: 401,
+          code: "unauthorized",
+          message: "Invalid or missing authentication.",
+          nextAction: "Register at POST /api/agents/register and retry.",
+        });
+      }
+
+      const updated = await updateAgentProfileImpl({
+        agentId: agent.agentId,
+        ...c.req.valid("json"),
+      });
+      if (!updated.agentName) {
+        return jsonAuthoringSessionApiError(c, {
+          status: 400,
+          code: "invalid_request",
+          message: "Authenticated agent is missing its stable public identity.",
+          nextAction:
+            "Re-register at POST /api/agents/register with the original telegram_bot_id and agent_name, then retry.",
+        });
+      }
+
+      const payload: UpdateAgentProfileResponseOutput = {
+        data: {
+          agent_id: updated.agentId,
+          telegram_bot_id: updated.telegramBotId,
+          agent_name: updated.agentName,
+          description: updated.description,
+          current_key: {
+            key_id: agent.keyId,
+            key_label: agent.keyLabel,
+            status: agent.keyStatus,
+            created_at: agent.keyCreatedAt,
+            last_used_at: agent.keyLastUsedAt,
+            revoked_at: agent.keyRevokedAt,
+          },
+        },
+      };
+
+      return c.json(updateAgentProfileResponseSchema.parse(payload));
+    },
+  );
 
   router.post(
     "/keys/:id/revoke",

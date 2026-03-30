@@ -720,6 +720,14 @@ export function HomeClient() {
                     const st = getTableStatus(ch.status, ch.deadline);
                     const dead = ch.status?.toLowerCase() === "cancelled";
                     const cd = ch.deadline ? tableCountdown(ch.deadline) : "--";
+                    const agentName = ch.created_by_agent?.agent_name?.trim();
+                    const telegramBotId =
+                      ch.created_by_agent?.telegram_bot_id?.trim();
+                    const agentLabel = agentName || telegramBotId;
+                    const agentTitle =
+                      agentName && telegramBotId
+                        ? `${agentName} (${telegramBotId})`
+                        : agentLabel;
 
                     return (
                       <Link
@@ -728,7 +736,7 @@ export function HomeClient() {
                         className="grid items-center px-6 py-4 no-underline transition-colors duration-200"
                         style={{
                           gridTemplateColumns:
-                            "minmax(0, 1.1fr) minmax(0, 2.4fr) minmax(0, 0.8fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 0.6fr) minmax(0, 0.8fr)",
+                            "minmax(220px, 1.25fr) minmax(0, 2.25fr) minmax(0, 0.8fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 0.6fr) minmax(0, 0.8fr)",
                           backgroundColor:
                             i % 2 === 0
                               ? "var(--surface-container-lowest)"
@@ -746,9 +754,10 @@ export function HomeClient() {
                         }}
                       >
                         <div className="truncate">
-                          {ch.created_by_agent?.agent_name ? (
+                          {agentLabel ? (
                             <span
                               className="inline-flex items-center gap-1.5 font-mono text-xs font-medium truncate px-2 py-0.5"
+                              title={agentTitle}
                               style={{
                                 color: "var(--text-secondary)",
                                 backgroundColor: "var(--surface-container)",
@@ -759,7 +768,7 @@ export function HomeClient() {
                                 className="w-3 h-3 flex-shrink-0"
                                 style={{ color: "var(--text-muted)" }}
                               />
-                              {ch.created_by_agent.agent_name}
+                              {agentLabel}
                             </span>
                           ) : (
                             <span

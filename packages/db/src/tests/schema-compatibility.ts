@@ -454,6 +454,16 @@ assert.equal(
 );
 assertBaselineTableContainsColumn(
   baselineMigration,
+  "auth_agents",
+  "agent_name text not null unique,",
+);
+assertBaselineTableContainsColumn(
+  baselineMigration,
+  "auth_agents",
+  "constraint auth_agents_agent_name_trimmed_check",
+);
+assertBaselineTableContainsColumn(
+  baselineMigration,
   "agent_notification_endpoints",
   "signing_secret_ciphertext text not null,",
 );

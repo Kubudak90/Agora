@@ -69,8 +69,8 @@ test("analytics snapshot uses claimed finalized payouts as distributed value", (
         submitted_at: "2026-03-10T00:00:00.000Z",
         tx_hash: "0xtx1",
         submission_intent: {
-          submitted_by_agent_id: "11111111-1111-4111-8111-111111111111",
           submitted_by_agent: {
+            telegram_bot_id: "bot_solver_123",
             agent_name: "SolverBot",
           },
         },
@@ -116,8 +116,8 @@ test("analytics snapshot uses claimed finalized payouts as distributed value", (
   assert.equal(snapshot.recentChallenges[0]?.status, "scoring");
   assert.equal(snapshot.recentSubmissions[0]?.tx_hash, "0xtx1");
   assert.equal(
-    snapshot.recentSubmissions[0]?.agent_id,
-    "11111111-1111-4111-8111-111111111111",
+    snapshot.recentSubmissions[0]?.telegram_bot_id,
+    "bot_solver_123",
   );
   assert.equal(snapshot.recentSubmissions[0]?.agent_name, "SolverBot");
   assert.deepEqual(snapshot.topSolvers[0], { address: "0xaaa", count: 2 });

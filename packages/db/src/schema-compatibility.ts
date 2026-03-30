@@ -3,7 +3,7 @@ import type { AgoraDbClient } from "./index";
 export const BASELINE_SCHEMA_NEXT_STEP =
   "Reset the Supabase schema, apply packages/db/supabase/migrations/001_baseline.sql, reload the PostgREST schema cache, then restart the affected services.";
 export const AGORA_RUNTIME_SCHEMA_CONTRACT =
-  "agora-runtime:2026-03-27:agent-notifications-v1";
+  "agora-runtime:2026-03-30:agent-public-identity-v1";
 export const AGORA_RUNTIME_SCHEMA_CONTRACT_RPC = "agora_runtime_contract";
 
 export interface RuntimeSchemaCheck {

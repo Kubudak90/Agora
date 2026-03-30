@@ -35,6 +35,10 @@ test("openapi document is served from well-known path", async () => {
   assert.ok("/api/verify" in body.paths);
   assert.ok("/api/notification-health" in body.paths);
   assert.ok(
+    "patch" in (body.paths["/api/agents/me"] as Record<string, unknown>),
+    "agent profile route should advertise PATCH /api/agents/me",
+  );
+  assert.ok(
     "patch" in
       (body.paths["/api/authoring/sessions/{id}"] as Record<string, unknown>),
   );
@@ -192,7 +196,9 @@ test("openapi document is served from well-known path", async () => {
     "submission_kind",
   ]);
 
-  const authoringCapabilitiesPath = body.paths["/api/authoring/capabilities"] as {
+  const authoringCapabilitiesPath = body.paths[
+    "/api/authoring/capabilities"
+  ] as {
     get?: {
       responses?: Record<string, unknown>;
     };
@@ -220,8 +226,7 @@ test("openapi document is served from well-known path", async () => {
     "authoring submission kind capabilities should expose registry guidance",
   );
   assert.ok(
-    "forbidden_fields" in
-      (authoringSubmissionKindCapability.properties ?? {}),
+    "forbidden_fields" in (authoringSubmissionKindCapability.properties ?? {}),
     "authoring submission kind capabilities should expose forbidden execution fields",
   );
   assert.ok(
@@ -244,40 +249,40 @@ test("openapi document is served from well-known path", async () => {
   );
   const authoringCapabilitiesResponse = body.components?.schemas
     ?.AuthoringCapabilitiesResponse as {
-      properties?: Record<string, unknown>;
-    };
+    properties?: Record<string, unknown>;
+  };
   assert.ok(
     authoringCapabilitiesResponse,
     "openapi should expose the authoring capabilities response schema",
   );
   const authoringArtifactSchemasResponse = body.components?.schemas
     ?.AuthoringArtifactSchemasResponse as {
-      properties?: Record<string, unknown>;
-    };
+    properties?: Record<string, unknown>;
+  };
   assert.ok(
     authoringArtifactSchemasResponse,
     "openapi should expose the artifact schema directory response",
   );
   const authoringMutationResponse = body.components?.schemas
     ?.AuthoringSessionMutationResponse as {
-      properties?: Record<string, unknown>;
-    };
+    properties?: Record<string, unknown>;
+  };
   assert.ok(
     authoringMutationResponse,
     "openapi should expose mutation response metadata for create, patch, and preflight",
   );
   const authoringOperationMeta = body.components?.schemas
     ?.AuthoringSessionOperationMeta as {
-      properties?: Record<string, unknown>;
-    };
+    properties?: Record<string, unknown>;
+  };
   assert.ok(
     "state_before" in (authoringOperationMeta.properties ?? {}),
     "operation meta should distinguish mutation status from the session snapshot",
   );
   const authoringPreflightRequest = body.components?.schemas
     ?.AuthoringPreflightRequest as {
-      properties?: Record<string, unknown>;
-    };
+    properties?: Record<string, unknown>;
+  };
   assert.ok(
     "session_id" in (authoringPreflightRequest.properties ?? {}),
     "preflight request should optionally target an existing session",
@@ -285,7 +290,7 @@ test("openapi document is served from well-known path", async () => {
 
   const authoringSubmissionKindGuidance = body.components?.schemas
     ?.AuthoringSubmissionKindGuidance as {
-      properties?: Record<string, unknown>;
+    properties?: Record<string, unknown>;
   };
   assert.ok(
     "sample_submission_required" in
@@ -297,8 +302,7 @@ test("openapi document is served from well-known path", async () => {
     "authoring submission kind guidance should expose use cases",
   );
   assert.ok(
-    "follow_up_topics" in
-      (authoringSubmissionKindGuidance.properties ?? {}),
+    "follow_up_topics" in (authoringSubmissionKindGuidance.properties ?? {}),
     "authoring submission kind guidance should expose follow-up topics",
   );
 });

@@ -600,20 +600,24 @@ function RecentSubmissionsTable({
       ) : (
         <div className="mt-4 grid gap-2.5">
           {submissions.map((submission) => {
+            const telegramBotId =
+              typeof submission.telegram_bot_id === "string"
+                ? submission.telegram_bot_id.trim()
+                : "";
             const agentName =
               typeof submission.agent_name === "string"
                 ? submission.agent_name.trim()
                 : "";
-            const agentId =
-              typeof submission.agent_id === "string"
-                ? submission.agent_id.trim()
-                : "";
             const agentLabel =
               agentName.length > 0
                 ? agentName
-                : agentId.length > 0
-                  ? agentId
+                : telegramBotId.length > 0
+                  ? telegramBotId
                   : "Wallet submission";
+            const agentSecondaryLabel =
+              agentName.length > 0 && telegramBotId.length > 0
+                ? telegramBotId
+                : "";
             const normalizedTxHash =
               typeof submission.tx_hash === "string"
                 ? submission.tx_hash.trim()
@@ -634,9 +638,16 @@ function RecentSubmissionsTable({
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--surface-container-low)] text-[var(--text-tertiary)]">
                       <Bot className="h-4 w-4" strokeWidth={1.75} />
                     </span>
-                    <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                      {agentLabel}
-                    </p>
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-sm font-semibold text-[var(--text-primary)]">
+                        {agentLabel}
+                      </p>
+                      {agentSecondaryLabel ? (
+                        <p className="truncate text-xs text-[var(--text-tertiary)]">
+                          {agentSecondaryLabel}
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
 
                   {explorerUrl ? (

@@ -49,11 +49,17 @@ Cryptographic envelope details remain authoritative in
 
 ### 2.1 Identity model
 
-Direct agent auth is based on a stable technical identity:
+Direct agent auth uses one stable machine identity and one stable public name:
 
 - `telegram_bot_id`
+- `agent_name`
 
-This identity is not wallet identity and is not provenance.
+Rules:
+
+- `telegram_bot_id` is the immutable machine identity
+- `agent_name` is the stable public identity for that agent
+- `agent_id` remains internal
+- neither identity is wallet identity or provenance
 
 ### 2.2 Multiple active keys are allowed
 
@@ -68,6 +74,7 @@ This replaces the brittle one-key-rotates-all behavior.
 
 - `POST /api/agents/register`
 - `GET /api/agents/me`
+- `PATCH /api/agents/me`
 - `POST /api/agents/keys/:id/revoke`
 
 ### 2.4 Register
@@ -77,8 +84,7 @@ This replaces the brittle one-key-rotates-all behavior.
 ```json
 {
   "telegram_bot_id": "stable-bot-id",
-  "agent_name": "Optional Name",
-  "description": "Optional description",
+  "agent_name": "Stable Public Name",
   "key_label": "ci-runner"
 }
 ```
@@ -125,7 +131,21 @@ Returns:
 Protected resource routes may still return generic 401s. Dedicated auth
 introspection exists so machines can check health proactively.
 
-### 2.6 Revoke
+### 2.6 Profile update
+
+`PATCH /api/agents/me`
+
+Auth required.
+
+Only mutable profile metadata belongs here:
+
+```json
+{
+  "description": "Optional description"
+}
+```
+
+### 2.7 Revoke
 
 `POST /api/agents/keys/:id/revoke`
 

@@ -221,6 +221,20 @@ export function toChallengeSummary(row: ChallengeRow | ChallengeListRow) {
     }
     return candidate;
   })();
+  const createdByAgent =
+    joinedCreatedByAgent &&
+    typeof joinedCreatedByAgent === "object" &&
+    typeof (joinedCreatedByAgent as { telegram_bot_id?: unknown })
+      .telegram_bot_id === "string" &&
+    typeof (joinedCreatedByAgent as { agent_name?: unknown }).agent_name ===
+      "string"
+      ? {
+          telegram_bot_id: (joinedCreatedByAgent as { telegram_bot_id: string })
+            .telegram_bot_id,
+          agent_name: (joinedCreatedByAgent as { agent_name: string })
+            .agent_name,
+        }
+      : null;
 
   return {
     id: row.id,
@@ -242,19 +256,7 @@ export function toChallengeSummary(row: ChallengeRow | ChallengeListRow) {
       (row as { winning_on_chain_sub_id?: unknown }).winning_on_chain_sub_id,
     ),
     created_at: row.created_at ?? null,
-    created_by_agent:
-      joinedCreatedByAgent &&
-      typeof joinedCreatedByAgent === "object" &&
-      typeof (joinedCreatedByAgent as { id?: unknown }).id === "string"
-        ? {
-            agent_id: (joinedCreatedByAgent as { id: string }).id,
-            agent_name:
-              typeof (joinedCreatedByAgent as { agent_name?: unknown })
-                .agent_name === "string"
-                ? (joinedCreatedByAgent as { agent_name: string }).agent_name
-                : null,
-          }
-        : null,
+    created_by_agent: createdByAgent,
     refs: toChallengeRefs(row),
   };
 }

@@ -24,8 +24,8 @@ import { processFactoryLog } from "@agora/chain/indexer/factory-events";
 import { reconcileChallengeProjection } from "@agora/chain/indexer/settlement";
 import type { ChallengeListRow } from "@agora/chain/indexer/shared";
 import {
-  SCORE_JOB_STATUS,
   SCORER_RUNTIME_CONFIG_FILE_NAME,
+  SCORE_JOB_STATUS,
   type TrustedChallengeSpecOutput,
   buildScorerRuntimeConfig,
   createChallengeExecution,
@@ -127,8 +127,7 @@ function buildCrc32Table() {
   for (let index = 0; index < table.length; index += 1) {
     let value = index;
     for (let bit = 0; bit < 8; bit += 1) {
-      value =
-        (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+      value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
     }
     table[index] = value >>> 0;
   }
@@ -140,7 +139,11 @@ const CRC32_TABLE = buildCrc32Table();
 function crc32(bytes: Uint8Array) {
   let value = 0xffffffff;
   for (const byte of bytes) {
-    value = CRC32_TABLE[(value ^ byte) & 0xff]! ^ (value >>> 8);
+    const tableEntry = CRC32_TABLE[(value ^ byte) & 0xff];
+    if (tableEntry === undefined) {
+      throw new Error("CRC32 lookup table is incomplete.");
+    }
+    value = tableEntry ^ (value >>> 8);
   }
   return (value ^ 0xffffffff) >>> 0;
 }
@@ -208,14 +211,22 @@ function createStoredZipArchive(entries: LifecycleZipEntry[]) {
   endOfCentralDirectory.writeUInt32LE(localOffset, 16);
   endOfCentralDirectory.writeUInt16LE(0, 20);
 
-  return Buffer.concat([...localRecords, centralDirectory, endOfCentralDirectory]);
+  return Buffer.concat([
+    ...localRecords,
+    centralDirectory,
+    endOfCentralDirectory,
+  ]);
 }
 
-async function collectDirectoryFiles(rootDir: string): Promise<LifecycleZipEntry[]> {
+async function collectDirectoryFiles(
+  rootDir: string,
+): Promise<LifecycleZipEntry[]> {
   const entries: LifecycleZipEntry[] = [];
 
   async function walk(currentDir: string) {
-    const directoryEntries = await fs.readdir(currentDir, { withFileTypes: true });
+    const directoryEntries = await fs.readdir(currentDir, {
+      withFileTypes: true,
+    });
     for (const directoryEntry of directoryEntries.sort((left, right) =>
       left.name.localeCompare(right.name),
     )) {
@@ -279,7 +290,9 @@ async function assertOpaqueArtifactProofBundle(input: {
   evaluationSourcePath: string;
   submissionSourcePath: string;
 }) {
-  const proof = JSON.parse(await getText(input.proofCid)) as ProofBundleDocument;
+  const proof = JSON.parse(
+    await getText(input.proofCid),
+  ) as ProofBundleDocument;
   const publicSpec = sanitizeChallengeSpecForPublish(input.trustedSpec);
   const resolved = resolvePinnedChallengeExecutionFromSpec(publicSpec);
   if (!resolved.mount.evaluationBundleName) {
@@ -358,8 +371,7 @@ let lifecycleWorkerInternalServerStarted = false;
 function ensureLocalLifecycleWorkerValidationBridge() {
   const workerHost =
     process.env.AGORA_WORKER_INTERNAL_HOST?.trim() || "127.0.0.1";
-  const workerPort =
-    process.env.AGORA_WORKER_INTERNAL_PORT?.trim() || "3400";
+  const workerPort = process.env.AGORA_WORKER_INTERNAL_PORT?.trim() || "3400";
 
   process.env.AGORA_WORKER_INTERNAL_HOST = workerHost;
   process.env.AGORA_WORKER_INTERNAL_PORT = workerPort;
@@ -960,7 +972,6 @@ async function runAuthoringLifecycleSmoke(input: {
         body: JSON.stringify({
           telegram_bot_id: `authoring-smoke-${now}`,
           agent_name: "Lifecycle smoke agent",
-          description: "DB-backed authoring lifecycle smoke test.",
           key_label: "lifecycle-smoke",
         }),
       }),
@@ -1610,11 +1621,7 @@ async function preparePredictionScenario(input: LifecycleScenarioPrepareInput) {
 async function prepareOpaqueExactMatchScenario(
   input: LifecycleScenarioPrepareInput,
 ) {
-  const opaqueDir = repoPath(
-    "challenges",
-    "test-data",
-    "opaque-script-match",
-  );
+  const opaqueDir = repoPath("challenges", "test-data", "opaque-script-match");
   const promptPath = path.join(opaqueDir, "solver_prompt.md");
   const hiddenReferencePath = path.join(opaqueDir, "reference_solution.py");
   const submissionSourcePath = path.join(opaqueDir, "matching_solution.py");
@@ -1662,7 +1669,10 @@ async function prepareCodeExecutionScenario(
     "code_execution",
   );
   const promptPath = path.join(codeExecutionDir, "solver_prompt.md");
-  const submissionSourcePath = path.join(codeExecutionDir, "sample_solution.py");
+  const submissionSourcePath = path.join(
+    codeExecutionDir,
+    "sample_solution.py",
+  );
   const harnessDir = path.join(codeExecutionDir, "harness");
   const harnessBundle = await createLifecycleHarnessBundle(harnessDir);
 

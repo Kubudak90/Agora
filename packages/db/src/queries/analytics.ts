@@ -43,7 +43,7 @@ export interface PlatformAnalytics {
     scored: boolean;
     submitted_at: string;
     tx_hash: string;
-    agent_id: string | null;
+    telegram_bot_id: string | null;
     agent_name: string | null;
   }[];
   topSolvers: { address: string; count: number }[];
@@ -65,11 +65,11 @@ type AnalyticsSolverRow = {
 };
 
 type AnalyticsSubmissionAgentRow = {
+  telegram_bot_id?: string | null;
   agent_name?: string | null;
 };
 
 type AnalyticsSubmissionIntentRow = {
-  submitted_by_agent_id?: string | null;
   submitted_by_agent?:
     | AnalyticsSubmissionAgentRow
     | AnalyticsSubmissionAgentRow[]
@@ -118,26 +118,14 @@ function parseNumericValue(value: string | number | null | undefined) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function readRecentSubmissionAgentName(
+function readRecentSubmissionAgentRelation(
   submissionIntent: AnalyticsSubmissionRow["submission_intent"],
 ) {
   const normalizedIntent = Array.isArray(submissionIntent)
     ? submissionIntent[0]
     : submissionIntent;
   const agentRelation = normalizedIntent?.submitted_by_agent;
-  const agent = Array.isArray(agentRelation) ? agentRelation[0] : agentRelation;
-  return typeof agent?.agent_name === "string" ? agent.agent_name : null;
-}
-
-function readRecentSubmissionAgentId(
-  submissionIntent: AnalyticsSubmissionRow["submission_intent"],
-) {
-  const normalizedIntent = Array.isArray(submissionIntent)
-    ? submissionIntent[0]
-    : submissionIntent;
-  return typeof normalizedIntent?.submitted_by_agent_id === "string"
-    ? normalizedIntent.submitted_by_agent_id
-    : null;
+  return Array.isArray(agentRelation) ? agentRelation[0] : agentRelation;
 }
 
 function normalizeChallengeStatus(
@@ -280,17 +268,27 @@ export function buildPlatformAnalyticsSnapshot(
       reward_amount: String(parseNumericValue(challenge.reward_amount)),
       created_at: challenge.created_at ?? new Date(0).toISOString(),
     })),
-    recentSubmissions: input.recentSubmissions.map((submission) => ({
-      id: submission.id,
-      solver_address: submission.solver_address,
-      challenge_id: submission.challenge_id,
-      score: submission.score,
-      scored: submission.scored,
-      submitted_at: submission.submitted_at,
-      tx_hash: submission.tx_hash,
-      agent_id: readRecentSubmissionAgentId(submission.submission_intent),
-      agent_name: readRecentSubmissionAgentName(submission.submission_intent),
-    })),
+    recentSubmissions: input.recentSubmissions.map((submission) => {
+      const agent = readRecentSubmissionAgentRelation(
+        submission.submission_intent,
+      );
+
+      return {
+        id: submission.id,
+        solver_address: submission.solver_address,
+        challenge_id: submission.challenge_id,
+        score: submission.score,
+        scored: submission.scored,
+        submitted_at: submission.submitted_at,
+        tx_hash: submission.tx_hash,
+        telegram_bot_id:
+          typeof agent?.telegram_bot_id === "string"
+            ? agent.telegram_bot_id
+            : null,
+        agent_name:
+          typeof agent?.agent_name === "string" ? agent.agent_name : null,
+      };
+    }),
     topSolvers: [...finalizedSolverCounts.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 10)
@@ -369,8 +367,7 @@ export async function getPlatformAnalytics(
           submitted_at,
           tx_hash,
           submission_intent:submission_intents(
-            submitted_by_agent_id,
-            submitted_by_agent:auth_agents(agent_name)
+            submitted_by_agent:auth_agents(telegram_bot_id,agent_name)
           )
         `,
       )

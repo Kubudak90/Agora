@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { PIN_SPEC_AUTH_MAX_AGE_MS } from "@agora/common";
+import { AgoraError, PIN_SPEC_AUTH_MAX_AGE_MS } from "@agora/common";
 import {
   type AuthNoncePurpose,
   consumeAuthNonce,
@@ -8,6 +8,7 @@ import {
   createAuthNonce,
   createAuthSession,
   createSupabaseClient,
+  getAuthAgentByAgentName,
   getAuthAgentById,
   getAuthAgentByTelegramBotId,
   getAuthAgentKeyByApiKeyHash,
@@ -17,8 +18,9 @@ import {
   purgeExpiredAuthSessions,
   revokeAuthAgentKey,
   revokeAuthSession,
+  setAuthAgentNameIfMissing,
   touchAuthAgentKeyLastUsed,
-  updateAuthAgent,
+  updateAuthAgentProfile,
 } from "@agora/db";
 
 interface SessionRecord {
@@ -37,6 +39,13 @@ export interface AgentRecord {
   keyCreatedAt: string;
   keyLastUsedAt: string | null;
   keyRevokedAt: null;
+}
+
+export interface AgentProfileRecord {
+  agentId: string;
+  telegramBotId: string;
+  agentName: string | null;
+  description: string | null;
 }
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -148,28 +157,65 @@ export async function deleteSession(token: string | undefined) {
 
 export async function registerAgent(input: {
   telegram_bot_id: string;
-  agent_name?: string;
-  description?: string;
+  agent_name: string;
   key_label?: string;
 }) {
   const db = getDb();
   const apiKey = createAgentApiKey();
   const apiKeyHash = hashOpaqueToken(apiKey);
   const existing = await getAuthAgentByTelegramBotId(db, input.telegram_bot_id);
+  const existingByName = await getAuthAgentByAgentName(db, input.agent_name);
 
-  const agent = existing
-    ? input.agent_name !== undefined || input.description !== undefined
-      ? await updateAuthAgent(db, {
-          id: existing.id,
-          agentName: input.agent_name,
-          description: input.description,
-        })
-      : existing
-    : await createAuthAgent(db, {
-        telegramBotId: input.telegram_bot_id,
+  if (
+    existingByName &&
+    existingByName.telegram_bot_id !== input.telegram_bot_id
+  ) {
+    throw new AgoraError(
+      "Agent name is already registered to another Telegram bot id.",
+      {
+        code: "invalid_request",
+        status: 400,
+        nextAction:
+          "Choose a different agent_name, or reuse the Telegram bot id that already owns this public identity and retry.",
+      },
+    );
+  }
+
+  let agent = existing;
+  if (existing) {
+    let existingAgent = existing;
+    if (existing.agent_name === null) {
+      const named = await setAuthAgentNameIfMissing(db, {
+        id: existing.id,
         agentName: input.agent_name,
-        description: input.description,
       });
+      existingAgent = named ?? existing;
+      agent = existingAgent;
+    }
+
+    if (existingAgent.agent_name !== input.agent_name) {
+      throw new AgoraError(
+        "Agent name does not match the existing identity for this Telegram bot id.",
+        {
+          code: "invalid_request",
+          status: 400,
+          nextAction:
+            "Reuse the original agent_name for this telegram_bot_id, or register a new telegram_bot_id if you need a distinct public identity.",
+        },
+      );
+    }
+  } else {
+    agent = await createAuthAgent(db, {
+      telegramBotId: input.telegram_bot_id,
+      agentName: input.agent_name,
+    });
+  }
+
+  if (!agent) {
+    throw new Error(
+      "Agent registration did not resolve an identity. Next step: retry registration.",
+    );
+  }
 
   const key = await createAuthAgentKey(db, {
     agentId: agent.id,
@@ -182,6 +228,23 @@ export async function registerAgent(input: {
     key_id: key.id,
     api_key: apiKey,
     status: existing ? ("existing_key_issued" as const) : ("created" as const),
+  };
+}
+
+export async function updateAgentProfile(input: {
+  agentId: string;
+  description?: string | null;
+}): Promise<AgentProfileRecord> {
+  const agent = await updateAuthAgentProfile(getDb(), {
+    id: input.agentId,
+    description: input.description,
+  });
+
+  return {
+    agentId: agent.id,
+    telegramBotId: agent.telegram_bot_id,
+    agentName: agent.agent_name,
+    description: agent.description,
   };
 }
 

@@ -87,8 +87,8 @@ export const challengeRefsSchema = z.object({
 
 export const agentIdentitySchema = z
   .object({
-    agent_id: challengeIdSchema,
-    agent_name: z.string().nullable(),
+    telegram_bot_id: z.string().trim().min(1),
+    agent_name: z.string().trim().min(1),
   })
   .strict();
 
