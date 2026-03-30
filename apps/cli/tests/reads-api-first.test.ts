@@ -9,6 +9,8 @@ import {
   cliChallengeStatusOutputSchema,
   resolveOfficialScorerImage,
 } from "@agora/common";
+import { buildClaimCommandOutput } from "../src/commands/claim.js";
+import { resolveFinalizeChallengeTarget } from "../src/commands/finalize.js";
 import { buildGetCommand } from "../src/commands/get.js";
 import { resolveArtifactFileName } from "../src/commands/get.js";
 import { buildListCommand } from "../src/commands/list.js";
@@ -94,6 +96,89 @@ test("list command works with only AGORA_API_URL configured", async () => {
     process.env = originalEnv;
     global.fetch = originalFetch;
   }
+});
+
+test("claim output reports the canonical claimed amount", () => {
+  const output = buildClaimCommandOutput({
+    challengeId,
+    challengeAddress,
+    caller: "0x0000000000000000000000000000000000000003",
+    txHash:
+      "0x1111111111111111111111111111111111111111111111111111111111111111",
+    claimedAmount: 900000n,
+  });
+
+  assert.equal(output.challengeId, challengeId);
+  assert.equal(output.claimedDelta, "0.9");
+});
+
+test("finalize target resolution uses the canonical challenge API shape", async () => {
+  const target = await resolveFinalizeChallengeTarget(challengeId, {
+    getChallengeApiImpl: async () =>
+      ({
+        data: {
+          challenge: {
+            id: challengeId,
+            title: "Challenge",
+            description: "desc",
+            domain: "longevity",
+            challenge_type: "prediction",
+            reward_amount: 42,
+            deadline: "2026-04-20T00:00:00.000Z",
+            status: "finalized",
+            submissions_count: 2,
+            spec_cid: "ipfs://spec",
+            contract_address: challengeAddress,
+            factory_address: factoryAddress,
+            factory_challenge_id: 7,
+            execution: {
+              template: "official_table_metric_v1",
+              metric: "r2",
+              comparator: "maximize",
+              scorer_image: tableMetricScorerImage,
+            },
+            submission_privacy_mode: "sealed",
+            submission_contract: {
+              version: "v1",
+              kind: "csv_table",
+              file: {
+                extension: ".csv",
+                mime: "text/csv",
+                max_bytes: 1024,
+              },
+              columns: {
+                required: ["sample_id", "prediction"],
+                id: "sample_id",
+                value: "prediction",
+                allow_extra: true,
+              },
+            },
+            refs: {
+              challengeId,
+              challengeAddress,
+              factoryAddress,
+              factoryChallengeId: 7,
+            },
+          },
+          artifacts: {
+            public: [],
+            private: [],
+            spec_cid: "ipfs://spec",
+            spec_url: "https://gateway/spec",
+          },
+          submissions: [],
+          leaderboard: [],
+        },
+      }) as Awaited<
+        ReturnType<typeof import("../src/lib/api.js").getChallengeApi>
+      >,
+  });
+
+  assert.deepEqual(target, {
+    id: challengeId,
+    contract_address: challengeAddress,
+    status: "finalized",
+  });
 });
 
 test("get and status commands rely on AGORA_API_URL only", async () => {

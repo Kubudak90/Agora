@@ -1,6 +1,5 @@
 import { claimChallengePayout } from "@agora/agent-runtime";
 import {
-  balanceOf,
   createAgoraWalletClientForPrivateKey,
   createSolverSignerFromWalletClient,
 } from "@agora/chain";
@@ -13,6 +12,22 @@ import {
 } from "../lib/config-store";
 import { printJson, printSuccess, printWarning } from "../lib/output";
 import { ensurePrivateKey } from "../lib/wallet";
+
+export function buildClaimCommandOutput(input: {
+  challengeId: string | null;
+  challengeAddress: `0x${string}`;
+  caller: `0x${string}`;
+  txHash: `0x${string}`;
+  claimedAmount: bigint;
+}) {
+  return {
+    challengeId: input.challengeId,
+    challengeAddress: input.challengeAddress,
+    caller: input.caller,
+    txHash: input.txHash,
+    claimedDelta: formatUnits(input.claimedAmount, 6),
+  };
+}
 
 export function buildClaimCommand() {
   const cmd = new Command("claim")
@@ -40,23 +55,18 @@ export function buildClaimCommand() {
         const signer = createSolverSignerFromWalletClient({ walletClient });
         const caller = await signer.getAddress();
 
-        const beforeBalance = await balanceOf(caller);
         const result = await claimChallengePayout({
           challengeId: id,
           apiUrl: config.api_url,
           signer,
         });
-        const afterBalance = await balanceOf(caller);
-        const delta = afterBalance - beforeBalance;
-        const output = {
+        const output = buildClaimCommandOutput({
           challengeId: result.challengeId,
           challengeAddress: result.challengeAddress,
           caller,
           txHash: result.txHash,
-          balanceBefore: formatUnits(beforeBalance, 6),
-          balanceAfter: formatUnits(afterBalance, 6),
-          claimedDelta: formatUnits(delta, 6),
-        };
+          claimedAmount: result.claimedAmount,
+        });
 
         if (opts.format === "json") {
           printJson(output);
@@ -65,7 +75,7 @@ export function buildClaimCommand() {
         printSuccess(
           `Payout claimed for ${result.challengeId ?? result.challengeAddress}`,
         );
-        printWarning(`USDC delta: ${output.claimedDelta}`);
+        printWarning(`Claimed: ${output.claimedDelta} USDC`);
       },
     );
 

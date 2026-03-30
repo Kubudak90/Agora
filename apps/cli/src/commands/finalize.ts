@@ -6,8 +6,8 @@ import {
   sendWriteWithRetry,
 } from "@agora/chain";
 import { AGORA_ERROR_CODES, AgoraError } from "@agora/common";
-import { createSupabaseClient, getChallengeById } from "@agora/db";
 import { Command } from "commander";
+import { getChallengeApi } from "../lib/api";
 import {
   applyConfigToEnv,
   loadCliConfig,
@@ -22,6 +22,21 @@ type ChallengeRecord = {
   contract_address: string;
   status: string;
 };
+
+export async function resolveFinalizeChallengeTarget(
+  id: string,
+  input: {
+    getChallengeApiImpl?: typeof getChallengeApi;
+  } = {},
+): Promise<ChallengeRecord> {
+  const getChallengeApiImpl = input.getChallengeApiImpl ?? getChallengeApi;
+  const response = await getChallengeApiImpl(id);
+  return {
+    id: response.data.challenge.id,
+    contract_address: response.data.challenge.contract_address,
+    status: response.data.challenge.status,
+  };
+}
 
 export function buildFinalizeCommand() {
   const cmd = new Command("finalize")
@@ -43,13 +58,11 @@ export function buildFinalizeCommand() {
           "rpc_url",
           "factory_address",
           "usdc_address",
-          "supabase_url",
-          "supabase_anon_key",
+          "api_url",
         ]);
         ensurePrivateKey(opts.key);
 
-        const db = createSupabaseClient(false);
-        const challenge = (await getChallengeById(db, id)) as ChallengeRecord;
+        const challenge = await resolveFinalizeChallengeTarget(id);
 
         const walletClient = getWalletClient();
         const caller = walletClient.account?.address;

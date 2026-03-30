@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  getChallengeByAddressForPublicRead,
+  getChallengeForPublicRead,
   listChallengesFromQuery,
   toChallengeSummary,
   toPrivateSubmission,
@@ -69,6 +71,57 @@ test("listChallengesFromQuery normalizes numeric reward fields for API consumers
   assert.equal(rows[0]?.reward_amount, 500);
   assert.equal(typeof rows[0]?.reward_amount, "number");
   assert.equal(createSupabaseClientArg, true);
+});
+
+test("getChallengeForPublicRead uses the service client", async () => {
+  let createSupabaseClientArg: boolean | undefined;
+
+  const challenge = await getChallengeForPublicRead("challenge-1", {
+    createSupabaseClient: ((useServiceKey?: boolean) => {
+      createSupabaseClientArg = useServiceKey;
+      return {} as never;
+    }) as never,
+    countSubmissionsForChallenge: (async () => 0) as never,
+    getChallengeByContractAddress: (async () => ({}) as never) as never,
+    getChallengeById: (async () =>
+      ({
+        id: "challenge-1",
+        contract_address: "0x0000000000000000000000000000000000000001",
+      }) as never) as never,
+    getChallengeLifecycleState: (async () => ({}) as never) as never,
+    listChallengesWithDetails: (async () => []) as never,
+    listSubmissionsForChallenge: (async () => []) as never,
+  });
+
+  assert.equal(createSupabaseClientArg, true);
+  assert.equal(challenge.id, "challenge-1");
+});
+
+test("getChallengeByAddressForPublicRead uses the service client", async () => {
+  let createSupabaseClientArg: boolean | undefined;
+
+  const challenge = await getChallengeByAddressForPublicRead(
+    "0x0000000000000000000000000000000000000001",
+    {
+      createSupabaseClient: ((useServiceKey?: boolean) => {
+        createSupabaseClientArg = useServiceKey;
+        return {} as never;
+      }) as never,
+      countSubmissionsForChallenge: (async () => 0) as never,
+      getChallengeByContractAddress: (async () =>
+        ({
+          id: "challenge-1",
+          contract_address: "0x0000000000000000000000000000000000000001",
+        }) as never) as never,
+      getChallengeById: (async () => ({}) as never) as never,
+      getChallengeLifecycleState: (async () => ({}) as never) as never,
+      listChallengesWithDetails: (async () => []) as never,
+      listSubmissionsForChallenge: (async () => []) as never,
+    },
+  );
+
+  assert.equal(createSupabaseClientArg, true);
+  assert.equal(challenge.id, "challenge-1");
 });
 
 test("listChallengesFromQuery floors submissions_count from winning_on_chain_sub_id", async () => {

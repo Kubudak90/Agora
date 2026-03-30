@@ -6,6 +6,7 @@ import {
   agentMeResponseSchema,
   agentNotificationWebhookResponseSchema,
   apiErrorResponseSchema,
+  challengeClaimableInfoResponseSchema,
   challengeRegistrationResponseSchema,
   challengeSolverStatusResponseSchema,
   cliChallengeGetOutputSchema,
@@ -550,6 +551,23 @@ const solverStatusResponse = challengeSolverStatusResponseSchema.parse({
 });
 
 assert.equal(solverStatusResponse.data.submissions_remaining, 2);
+
+const claimableInfoResponse = challengeClaimableInfoResponseSchema.parse({
+  data: {
+    onChainStatus: "finalized",
+    contractVersion: 1,
+    supportedVersion: true,
+    reviewEndsAt: "2026-03-12T00:00:00.000Z",
+    scoringGraceEndsAt: "2026-03-12T00:30:00.000Z",
+    earliestFinalizeAt: "2026-03-12T00:00:00.000Z",
+    canFinalize: false,
+    finalizeBlockedReason: "finalized",
+    claimable: "5000000",
+    canClaim: true,
+  },
+});
+
+assert.equal(claimableInfoResponse.data.canClaim, true);
 
 const submissionValidation = submissionValidationResponseSchema.parse({
   data: {

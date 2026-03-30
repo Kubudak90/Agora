@@ -510,8 +510,7 @@ export async function getChallengeWithLeaderboard(
   challengeId: string,
   deps: ChallengeSharedDeps = defaultDeps,
 ) {
-  const db = deps.createSupabaseClient(true);
-  const challenge = await deps.getChallengeById(db, challengeId);
+  const challenge = await getChallengeForPublicRead(challengeId, deps);
   return getChallengeWithLeaderboardFromRow(challenge, deps);
 }
 
@@ -519,10 +518,25 @@ export async function getChallengeWithLeaderboardByAddress(
   challengeAddress: string,
   deps: ChallengeSharedDeps = defaultDeps,
 ) {
-  const db = deps.createSupabaseClient(true);
-  const challenge = await deps.getChallengeByContractAddress(
-    db,
+  const challenge = await getChallengeByAddressForPublicRead(
     challengeAddress,
+    deps,
   );
   return getChallengeWithLeaderboardFromRow(challenge, deps);
+}
+
+export async function getChallengeForPublicRead(
+  challengeId: string,
+  deps: ChallengeSharedDeps = defaultDeps,
+) {
+  const db = deps.createSupabaseClient(true);
+  return deps.getChallengeById(db, challengeId);
+}
+
+export async function getChallengeByAddressForPublicRead(
+  challengeAddress: string,
+  deps: ChallengeSharedDeps = defaultDeps,
+) {
+  const db = deps.createSupabaseClient(true);
+  return deps.getChallengeByContractAddress(db, challengeAddress);
 }

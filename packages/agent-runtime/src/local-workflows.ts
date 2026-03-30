@@ -724,6 +724,7 @@ export async function claimChallengePayout(input: {
     txHash,
     challengeId: target.challengeId,
     challengeAddress: target.challengeAddress,
+    claimedAmount: claimable,
     status: "claimed",
   };
 }

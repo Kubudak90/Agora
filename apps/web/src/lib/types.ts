@@ -2,6 +2,7 @@ import type {
   AgentChallengeDetailPayload,
   AgentChallengeLeaderboardEntry,
   AgentChallengeSummary,
+  ChallengeClaimableInfoOutput,
 } from "@agora/common";
 
 export type Challenge = AgentChallengeSummary;
@@ -175,18 +176,7 @@ export type ApiHealth = {
   checkedAt: string;
 };
 
-export type ChallengeClaimableInfo = {
-  onChainStatus: string;
-  contractVersion: number;
-  supportedVersion: boolean;
-  reviewEndsAt: string | null;
-  scoringGraceEndsAt: string | null;
-  earliestFinalizeAt: string | null;
-  canFinalize: boolean;
-  finalizeBlockedReason: string | null;
-  claimable: string;
-  canClaim: boolean;
-};
+export type ChallengeClaimableInfo = ChallengeClaimableInfoOutput;
 
 export type AuthSession = {
   authenticated: boolean;

@@ -18,7 +18,6 @@ import {
   countSubmissionsBySolverForChallenge,
   createSupabaseClient,
   getChallengeByContractAddress,
-  getChallengeById,
 } from "@agora/db";
 import { zValidator } from "@hono/zod-validator";
 import { type Context, Hono } from "hono";
@@ -32,6 +31,8 @@ import { requireWriteQuota } from "../middleware/rate-limit.js";
 import type { ApiEnv } from "../types.js";
 import {
   canExposeChallengeResults,
+  getChallengeByAddressForPublicRead,
+  getChallengeForPublicRead,
   getChallengeLeaderboardData,
   getChallengeListMeta,
   getChallengeWithLeaderboard,
@@ -261,11 +262,10 @@ router.get("/by-address/:address/solver-status", async (c) => {
     });
   }
 
-  const db = createSupabaseClient(true);
-  const challenge = await getChallengeByContractAddress(
-    db,
+  const challenge = await getChallengeByAddressForPublicRead(
     c.req.param("address"),
   );
+  const db = createSupabaseClient(true);
   const submissionsUsed = await countSubmissionsBySolverForChallenge(
     db,
     challenge.id,
@@ -384,8 +384,7 @@ router.post("/:id/validate-submission", async (c) => {
     });
   }
 
-  const db = createSupabaseClient(true);
-  const challenge = await getChallengeById(db, c.req.param("id"));
+  const challenge = await getChallengeForPublicRead(c.req.param("id"));
   const submissionContract =
     resolveChallengeRuntimeConfigFromPlanCache(challenge).submissionContract ??
     null;
@@ -428,8 +427,8 @@ router.get("/:id/solver-status", async (c) => {
     });
   }
 
+  const challenge = await getChallengeForPublicRead(c.req.param("id"));
   const db = createSupabaseClient(true);
-  const challenge = await getChallengeById(db, c.req.param("id"));
   const submissionsUsed = await countSubmissionsBySolverForChallenge(
     db,
     challenge.id,
@@ -501,8 +500,7 @@ router.get("/:id/claimable", async (c) => {
   const challengeId = c.req.param("id");
   const address = c.req.query("address");
 
-  const db = createSupabaseClient(false);
-  const challenge = await getChallengeById(db, challengeId);
+  const challenge = await getChallengeForPublicRead(challengeId);
 
   const contractAddress = challenge.contract_address as `0x${string}`;
   let claimableState: ChallengeClaimableState;

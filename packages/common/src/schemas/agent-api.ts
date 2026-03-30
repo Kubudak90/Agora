@@ -252,6 +252,23 @@ export const challengeSolverStatusResponseSchema = z.object({
   data: challengeSolverStatusSchema,
 });
 
+export const challengeClaimableInfoSchema = z.object({
+  onChainStatus: z.union([challengeStatusSchema, z.literal("unsupported")]),
+  contractVersion: positiveIntegerSchema,
+  supportedVersion: z.boolean(),
+  reviewEndsAt: z.string().datetime().nullable(),
+  scoringGraceEndsAt: z.string().datetime().nullable(),
+  earliestFinalizeAt: z.string().datetime().nullable(),
+  canFinalize: z.boolean(),
+  finalizeBlockedReason: z.string().nullable(),
+  claimable: z.string(),
+  canClaim: z.boolean(),
+});
+
+export const challengeClaimableInfoResponseSchema = z.object({
+  data: challengeClaimableInfoSchema,
+});
+
 export const agentChallengeLeaderboardResponseSchema = z.object({
   data: z.array(challengeLeaderboardEntrySchema),
 });
@@ -490,6 +507,9 @@ export type AgentChallengeLeaderboardEntry = z.infer<
   typeof challengeLeaderboardEntrySchema
 >;
 export type AgentIdentity = z.infer<typeof agentIdentitySchema>;
+export type ChallengeClaimableInfoOutput = z.infer<
+  typeof challengeClaimableInfoSchema
+>;
 export type ChallengeSolverStatusOutput = z.infer<
   typeof challengeSolverStatusSchema
 >;
