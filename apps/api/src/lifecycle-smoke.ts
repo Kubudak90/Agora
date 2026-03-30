@@ -781,9 +781,13 @@ async function runAuthoringLifecycleSmoke(input: {
 
   console.log("\n=== AUTHORING LIFECYCLE ===\n");
 
+  const lifecycleSmokeIdentity = {
+    telegram_bot_id: "agora-lifecycle-smoke",
+    agent_name: "Agora Lifecycle",
+  } as const;
   const registerRequest = {
-    telegram_bot_id: `authoring-smoke-${now}`,
-    agent_name: "Lifecycle smoke agent",
+    telegram_bot_id: lifecycleSmokeIdentity.telegram_bot_id,
+    agent_name: lifecycleSmokeIdentity.agent_name,
     key_label: "lifecycle-smoke",
   };
   await recorder.writeJson("authoring/register.request.json", {

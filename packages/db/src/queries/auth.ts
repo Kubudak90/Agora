@@ -245,6 +245,30 @@ export async function updateAuthAgentProfile(
   return data as AuthAgentRow;
 }
 
+export async function renameAuthAgentPublicName(
+  db: AgoraDbClient,
+  input: {
+    id: string;
+    agentName: string;
+  },
+): Promise<AuthAgentRow> {
+  const { data, error } = await db
+    .from("auth_agents")
+    .update({
+      agent_name: normalizeRequiredText(input.agentName),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", input.id)
+    .select("*")
+    .single();
+
+  if (error) {
+    throw new Error(`Failed to rename auth agent: ${error.message}`);
+  }
+
+  return data as AuthAgentRow;
+}
+
 export async function setAuthAgentNameIfMissing(
   db: AgoraDbClient,
   input: {

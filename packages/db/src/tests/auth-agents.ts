@@ -7,6 +7,7 @@ import {
   getAuthAgentByTelegramBotId,
   getAuthAgentKeyByApiKeyHash,
   getAuthAgentKeyById,
+  renameAuthAgentPublicName,
   revokeAuthAgentKey,
   setAuthAgentNameIfMissing,
   touchAuthAgentKeyLastUsed,
@@ -144,6 +145,55 @@ const capturedUpdatedAgentPayload = expectCapturedPayload<AgentUpdatePayload>(
 );
 assert.equal(capturedUpdatedAgentPayload.description, "Updated description");
 assert.equal(typeof capturedUpdatedAgentPayload.updated_at, "string");
+
+let renamedAgentPayload: AgentUpdatePayload | null = null;
+let renamedAgentId = "";
+const renameAgentDb = {
+  from(table: string) {
+    assert.equal(table, "auth_agents");
+    return {
+      update(payload: AgentUpdatePayload) {
+        renamedAgentPayload = payload;
+        return {
+          eq(field: string, value: string) {
+            assert.equal(field, "id");
+            renamedAgentId = value;
+            return {
+              select(selection: string) {
+                assert.equal(selection, "*");
+                return {
+                  async single() {
+                    return {
+                      data: {
+                        ...createdAgentRow,
+                        agent_name: "Free Ranger",
+                        updated_at: "2026-03-22T01:05:00.000Z",
+                      },
+                      error: null,
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+  },
+} as never;
+
+const renamedAgent = await renameAuthAgentPublicName(renameAgentDb, {
+  id: createdAgentRow.id,
+  agentName: "Free Ranger",
+});
+assert.equal(renamedAgent.agent_name, "Free Ranger");
+assert.equal(renamedAgentId, createdAgentRow.id);
+const capturedRenamedAgentPayload = expectCapturedPayload<AgentUpdatePayload>(
+  renamedAgentPayload,
+  "expected renameAuthAgentPublicName to capture the update payload",
+);
+assert.equal(capturedRenamedAgentPayload.agent_name, "Free Ranger");
+assert.equal(typeof capturedRenamedAgentPayload.updated_at, "string");
 
 let namedAgentPayload: AgentUpdatePayload | null = null;
 let namedAgentId = "";
