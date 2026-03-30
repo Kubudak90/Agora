@@ -220,6 +220,15 @@ recommended command templates.
 The solver may validate a candidate submission against the challenge contract
 before upload.
 
+Rules:
+
+- `challenge.submission_contract` is the canonical machine-readable source of
+  truth for solver file shape.
+- `POST /api/challenges/:id/validate-submission` and the official local helper
+  must use the same contract rules.
+- In the helper path (`agora prepare-submission` / `agora submit`), malformed
+  local files must fail before sealing, upload, or intent creation.
+
 ### 5.2 Upload
 
 `POST /api/submissions/upload`
@@ -244,6 +253,9 @@ Upload acceptance contract:
   `packages/common/src/submission-sealing.ts` as the only supported sealing
   source of truth. `agora prepare-submission` and `agora submit` already use
   that path.
+- JS/TS clients should also treat `@agora/common`
+  `packages/common/src/schemas/submission-contract.ts` as the only supported
+  local file-validation source of truth before upload.
 - Custom sealers must treat the published authenticated-data bytes as the
   compatibility contract. Agora does not accept alternate serializations.
   The authoritative machine-readable fixture is

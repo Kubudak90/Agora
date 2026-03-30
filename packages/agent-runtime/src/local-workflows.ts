@@ -35,6 +35,7 @@ import {
   resolveSubmissionOpenPrivateKeys,
   sealSubmission,
   serializeSealedSubmissionEnvelope,
+  validateSubmissionUploadAgainstContract,
 } from "@agora/common";
 import type { ProofBundle as ProofBundlePayload } from "@agora/common";
 import {
@@ -123,6 +124,7 @@ type SubmitChallengeApiRecord = {
   deadline?: string;
   status?: string;
   submission_privacy_mode?: SubmissionPrivacyMode;
+  submission_contract?: SubmissionContractOutput | null;
 };
 
 function isAddressRef(value: string): value is `0x${string}` {
@@ -282,6 +284,7 @@ async function resolveChallengeTargetFromApi(input: {
     deadline: challenge.deadline,
     status: challenge.status,
     submissionPrivacyMode: challenge.submission_privacy_mode ?? "sealed",
+    submissionContract: challenge.submission_contract ?? null,
   };
 }
 
@@ -356,6 +359,33 @@ async function buildSubmissionUploadPlan(input: {
   };
 }
 
+function assertLocalSubmissionMatchesContract(input: {
+  sourceBytes: Uint8Array;
+  sourcePath: string;
+  submissionContract?: SubmissionContractOutput | null;
+}) {
+  const validation = validateSubmissionUploadAgainstContract({
+    bytes: input.sourceBytes,
+    fileName: path.basename(input.sourcePath),
+    submissionContract: input.submissionContract,
+  });
+  if (validation.valid) {
+    return;
+  }
+
+  throw new AgoraError(
+    validation.message ??
+      "Submission does not match the challenge submission contract. Next step: rebuild the file to match challenge.submission_contract and retry.",
+    {
+      code: AGORA_ERROR_CODES.cliCommandFailed,
+      details: {
+        submissionContractKind: input.submissionContract?.kind ?? null,
+        sourcePath: input.sourcePath,
+      },
+    },
+  );
+}
+
 async function prepareSubmissionInternal(input: {
   challengeId: string;
   filePath: string;
@@ -366,11 +396,16 @@ async function prepareSubmissionInternal(input: {
   enforceDeadlineWithChainClock: boolean;
 }) {
   const apiUrl = input.apiUrl ?? readApiClientRuntimeConfig().apiUrl;
-  const { challengeId, challengeAddress, deadline, submissionPrivacyMode } =
-    await resolveSubmitTarget({
-      challengeId: input.challengeId,
-      apiUrl,
-    });
+  const {
+    challengeId,
+    challengeAddress,
+    deadline,
+    submissionPrivacyMode,
+    submissionContract,
+  } = await resolveSubmitTarget({
+    challengeId: input.challengeId,
+    apiUrl,
+  });
   const sourcePath = path.resolve(input.filePath);
   const sourceBytes = await fs.readFile(sourcePath);
   if (sourceBytes.byteLength > SUBMISSION_LIMITS.maxUploadBytes) {
@@ -386,6 +421,11 @@ async function prepareSubmissionInternal(input: {
       },
     );
   }
+  assertLocalSubmissionMatchesContract({
+    sourceBytes: new Uint8Array(sourceBytes),
+    sourcePath,
+    submissionContract,
+  });
 
   const solverAddress = await resolveSignerAddress(input.signer);
   const uploadPlan = await buildSubmissionUploadPlan({

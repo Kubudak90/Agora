@@ -301,6 +301,16 @@ Auth:
 
 - `Authorization: Bearer <api_key>`
 
+Preflight rules for delivery testing:
+
+- delivery evidence only applies to payouts attributable to the authenticated
+  agent
+- submission helper writes must therefore run with the agent API key configured
+  before delivery coverage is tested
+- `GET /api/agents/me/notifications/webhook` returning `404 not_found` means
+  the agent never registered a webhook; classify that as setup failure, not
+  webhook-delivery failure
+
 ### 7.2 PUT Request
 
 ```json

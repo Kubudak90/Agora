@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  createJsonFileSubmissionContract,
   createOpaqueFileEvaluationContract,
   createOpaqueFileSubmissionContract,
   deriveOfficialScorerComparator,
@@ -10,19 +11,21 @@ import {
   listOfficialScorerContractKindPairs,
   listOfficialScorerImageTags,
   listOfficialScorerImages,
+  listOfficialScorerSubmissionKinds,
   listOfficialScorerTemplateIds,
   listSupportedMetricIds,
+  resolveAuthoringArtifactSchema,
+  resolveAuthoringMetricCapability,
+  resolveAuthoringSubmissionKindCapability,
   resolveOciImageToDigest,
+  resolveOfficialScorerChallengeType,
   resolveOfficialScorerImage,
   resolveOfficialScorerImageTag,
   resolveOfficialScorerLimits,
   resolveOfficialScorerMount,
-  resolveAuthoringMetricCapability,
-  resolveAuthoringSubmissionKindCapability,
-  resolveAuthoringArtifactSchema,
-  resolveOfficialScorerChallengeType,
   resolveTemplateForMetric,
   resolveTemplateForMetricAndSubmissionKind,
+  submissionContractKindSchema,
   validateExpertScorerImage,
   validateOfficialScorerBinding,
   validateOfficialScorerContractKindsStructured,
@@ -175,9 +178,10 @@ assert.equal(
   rmseCapability?.submissionOptions[0]?.guidance.useCases[0],
   "Tabular regression or classification challenges scored against hidden held-out labels.",
 );
-assert.deepEqual(rmseCapability?.submissionOptions[0]?.forbiddenExecutionFields, [
-  "sample_submission_artifact_id",
-]);
+assert.deepEqual(
+  rmseCapability?.submissionOptions[0]?.forbiddenExecutionFields,
+  ["sample_submission_artifact_id"],
+);
 assert.equal(
   rmseCapability?.submissionOptions[0]?.artifactContracts[0]?.schema_id,
   "tabular_evaluation_csv_v1",
@@ -244,7 +248,8 @@ assert.deepEqual(
 assert.equal(exactMatchCapability?.templateId, "official_exact_match_v1");
 assert.equal(exactMatchCapability?.templateLabel, "Official Exact Match V1");
 assert.equal(
-  exactMatchCapability?.submissionOptions[1]?.guidance.evaluationArtifactDescription,
+  exactMatchCapability?.submissionOptions[1]?.guidance
+    .evaluationArtifactDescription,
   "Upload the hidden reference JSON artifact that submissions will be compared against.",
 );
 assert.equal(
@@ -434,6 +439,44 @@ assert.deepEqual(listSupportedMetricIds(), [
   "validation_score",
   "pass_rate",
 ]);
+const canonicalSubmissionKinds = new Set(submissionContractKindSchema.options);
+for (const templateId of listOfficialScorerTemplateIds()) {
+  for (const submissionKind of listOfficialScorerSubmissionKinds(templateId)) {
+    assert.ok(
+      canonicalSubmissionKinds.has(submissionKind),
+      `template ${templateId} should only advertise canonical submission kinds`,
+    );
+  }
+}
+const sampleSubmissionContracts = {
+  csv_table: {
+    version: "v1",
+    kind: "csv_table",
+    file: {
+      extension: ".csv",
+      mime: "text/csv",
+      max_bytes: 1024,
+    },
+    columns: {
+      required: ["id", "value"],
+      id: "id",
+      value: "value",
+      allow_extra: false,
+    },
+  },
+  json_file: createJsonFileSubmissionContract(),
+  opaque_file: createOpaqueFileSubmissionContract({
+    extension: ".txt",
+    mime: "text/plain",
+  }),
+} as const;
+for (const submissionKind of listAuthoringSupportedSubmissionKinds()) {
+  assert.equal(
+    sampleSubmissionContracts[submissionKind].kind,
+    submissionKind,
+    `canonical submission contract should exist for ${submissionKind}`,
+  );
+}
 assert.equal(
   validateOfficialScorerMetric("official_table_metric_v1", "r2"),
   null,
@@ -513,14 +556,10 @@ assert.equal(
   "official_exact_match_v1",
 );
 assert.equal(
-  resolveTemplateForMetricAndSubmissionKind(
-    "validation_score",
-    "json_file",
-    {
-      authoringSupported: true,
-      challengeSpecSupported: true,
-    },
-  )?.id,
+  resolveTemplateForMetricAndSubmissionKind("validation_score", "json_file", {
+    authoringSupported: true,
+    challengeSpecSupported: true,
+  })?.id,
   "official_structured_record_v1",
 );
 assert.equal(

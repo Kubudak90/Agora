@@ -175,6 +175,25 @@ assert.equal(runtimeConfigFromPlan.evaluationContract.columns.id, "sample_id");
 
 assert.throws(
   () =>
+    resolveChallengeRuntimeConfigFromPlanCache({
+      execution_plan_json: {
+        ...executionPlanCache,
+        submission_contract: {
+          version: "v1",
+          kind: "unsupported_submission_kind",
+          file: {
+            extension: ".json",
+            mime: "application/json",
+            max_bytes: 1024,
+          },
+        } as never,
+      },
+    }),
+  /unsupported submission_contract/,
+);
+
+assert.throws(
+  () =>
     resolveChallengeExecutionFromPlanCache({
       execution_plan_json: {
         ...executionPlanCache,

@@ -859,7 +859,20 @@ function getExecutionPlanFromRow(row: ChallengeExecutionRow) {
       "Challenge is missing execution_plan_json. Next step: rebuild the challenge projection and retry.",
     );
   }
-  return executionPlan;
+
+  const submissionContract = submissionContractSchema.safeParse(
+    executionPlan.submission_contract,
+  );
+  if (!submissionContract.success) {
+    throw new Error(
+      "Challenge execution_plan_json contains an unsupported submission_contract. Next step: rebuild the challenge projection from the canonical challenge spec and retry.",
+    );
+  }
+
+  return {
+    ...executionPlan,
+    submission_contract: submissionContract.data,
+  };
 }
 
 export function sanitizeChallengeSpecForPublish(

@@ -1,17 +1,20 @@
 import { z } from "zod";
 import {
-  authoringArtifactContractReferenceSchema,
   type AuthoringArtifactContractReferenceOutput,
+  authoringArtifactContractReferenceSchema,
 } from "./authoring-artifact-schemas.js";
 import {
   EVALUATOR_ARCHETYPE_IDS,
-  getEvaluatorArchetype,
   type EvaluatorArchetypeDefinition,
   type EvaluatorArchetypeId,
+  getEvaluatorArchetype,
 } from "./evaluator-archetypes.js";
-import { CHALLENGE_TYPES, type ChallengeType } from "./types/challenge.js";
 import type { EvaluationContractOutput } from "./schemas/scorer-runtime.js";
-import type { SubmissionContractOutput } from "./schemas/submission-contract.js";
+import {
+  type SubmissionContractOutput,
+  submissionContractKindSchema,
+} from "./schemas/submission-contract.js";
+import { CHALLENGE_TYPES, type ChallengeType } from "./types/challenge.js";
 
 export interface RunnerLimits {
   memory: string;
@@ -31,10 +34,9 @@ export type OfficialScorerComparatorOutput = z.output<
   typeof officialScorerComparatorSchema
 >;
 
-export type OfficialScorerSubmissionKind =
-  | "csv_table"
-  | "json_file"
-  | "opaque_file";
+export type OfficialScorerSubmissionKind = z.output<
+  typeof submissionContractKindSchema
+>;
 
 export interface OfficialScorerAuthoringGuidance {
   summary: string;
@@ -155,11 +157,7 @@ const scoringMountConfigSchema = z
   })
   .strict();
 
-const officialScorerSubmissionKindSchema = z.enum([
-  "csv_table",
-  "json_file",
-  "opaque_file",
-]);
+const officialScorerSubmissionKindSchema = submissionContractKindSchema;
 
 const officialScorerContractKindPairSchema = z
   .object({
@@ -193,10 +191,7 @@ const officialScorerDiscoveryHintsSchema = z
     intentKeywords: z.array(z.string().trim().min(1)).min(1),
     artifactExtensions: z.array(z.string().trim().min(1)).min(1).optional(),
     mimePrefixes: z.array(z.string().trim().min(1)).min(1).optional(),
-    detectedColumnKeywords: z
-      .array(z.string().trim().min(1))
-      .min(1)
-      .optional(),
+    detectedColumnKeywords: z.array(z.string().trim().min(1)).min(1).optional(),
   })
   .strict();
 
@@ -205,21 +200,21 @@ const officialScorerSubmissionTransportSchema = z
     submissionKind: officialScorerSubmissionKindSchema,
     mount: scoringMountConfigSchema,
     forbiddenExecutionFields: z
-      .array(z.enum([
-        "metric",
-        "submission_kind",
-        "evaluation_artifact_id",
-        "sample_submission_artifact_id",
-        "evaluation_id_column",
-        "evaluation_value_column",
-        "submission_id_column",
-        "submission_value_column",
-      ]))
+      .array(
+        z.enum([
+          "metric",
+          "submission_kind",
+          "evaluation_artifact_id",
+          "sample_submission_artifact_id",
+          "evaluation_id_column",
+          "evaluation_value_column",
+          "submission_id_column",
+          "submission_value_column",
+        ]),
+      )
       .optional()
       .default([]),
-    artifactContracts: z
-      .array(authoringArtifactContractReferenceSchema)
-      .min(1),
+    artifactContracts: z.array(authoringArtifactContractReferenceSchema).min(1),
     guidance: officialScorerAuthoringGuidanceSchema,
     evaluatorArchetypeId: z.enum(EVALUATOR_ARCHETYPE_IDS).optional(),
     discoveryHints: officialScorerDiscoveryHintsSchema.optional(),
@@ -243,7 +238,9 @@ const officialScorerCatalogEntrySchema = z
       .strict(),
     challengeSpecSupported: z.boolean(),
     authoringSupported: z.boolean(),
-    submissionTransports: z.array(officialScorerSubmissionTransportSchema).min(1),
+    submissionTransports: z
+      .array(officialScorerSubmissionTransportSchema)
+      .min(1),
     supportedContractKindPairs: z
       .array(officialScorerContractKindPairSchema)
       .min(1)
@@ -341,27 +338,26 @@ const EXACT_MATCH_JSON_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
   ],
 };
 
-const EXACT_MATCH_OPAQUE_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance =
-  {
-    summary:
-      "Compare a solver file against a hidden evaluation artifact using the official exact-match scorer.",
-    evaluationArtifactDescription:
-      "Upload the hidden evaluation artifact the scorer will use as the private comparison target.",
-    submissionDescription:
-      "Solvers submit one opaque file whose extension and MIME type must match the compiled contract.",
-    dryRunDescription:
-      "Agora dry-runs the scorer with the hidden evaluation artifact plus a poster-supplied sample submission file before publish.",
-    sampleSubmissionRequired: true,
-    useCases: [
-      "Opaque artifact comparison challenges where solvers submit one file such as .txt, .py, .zip, or domain-specific data.",
-      "Private benchmark artifacts that need exact deterministic comparison without exposing the hidden evaluation file.",
-    ],
-    followUpTopics: [
-      "Which hidden file should Agora keep private as the evaluation artifact?",
-      "Which sample submission file proves the scorer, mount, and file format work before publish?",
-      "What extension and MIME type should solver submissions use?",
-    ],
-  };
+const EXACT_MATCH_OPAQUE_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance = {
+  summary:
+    "Compare a solver file against a hidden evaluation artifact using the official exact-match scorer.",
+  evaluationArtifactDescription:
+    "Upload the hidden evaluation artifact the scorer will use as the private comparison target.",
+  submissionDescription:
+    "Solvers submit one opaque file whose extension and MIME type must match the compiled contract.",
+  dryRunDescription:
+    "Agora dry-runs the scorer with the hidden evaluation artifact plus a poster-supplied sample submission file before publish.",
+  sampleSubmissionRequired: true,
+  useCases: [
+    "Opaque artifact comparison challenges where solvers submit one file such as .txt, .py, .zip, or domain-specific data.",
+    "Private benchmark artifacts that need exact deterministic comparison without exposing the hidden evaluation file.",
+  ],
+  followUpTopics: [
+    "Which hidden file should Agora keep private as the evaluation artifact?",
+    "Which sample submission file proves the scorer, mount, and file format work before publish?",
+    "What extension and MIME type should solver submissions use?",
+  ],
+};
 
 const STRUCTURED_RECORD_JSON_AUTHORING_GUIDANCE: OfficialScorerAuthoringGuidance =
   {
@@ -581,7 +577,6 @@ const FORBIDDEN_EXECUTION_FIELDS_BY_SUBMISSION_KIND = {
   OfficialScorerSubmissionKind,
   readonly AuthoringCapabilityExecutionField[]
 >;
-
 export const OFFICIAL_SCORER_CATALOG = {
   official_table_metric_v1: defineOfficialScorerCatalogEntry({
     id: "official_table_metric_v1",
@@ -751,12 +746,7 @@ export const OFFICIAL_SCORER_CATALOG = {
             "notebook",
             "archive",
           ],
-          mimePrefixes: [
-            "text/",
-            "application/",
-            "chemical/",
-            "model/",
-          ],
+          mimePrefixes: ["text/", "application/", "chemical/", "model/"],
         },
       },
     ],
@@ -926,7 +916,9 @@ export function listSupportedMetricIds(): string[] {
 }
 
 export function listAuthoringSupportedMetricIds(): string[] {
-  return listAuthoringMetricCapabilities().map((capability) => capability.metric);
+  return listAuthoringMetricCapabilities().map(
+    (capability) => capability.metric,
+  );
 }
 
 export function listAuthoringSupportedSubmissionKinds(): OfficialScorerSubmissionKind[] {
@@ -942,7 +934,7 @@ export function listAuthoringSupportedSubmissionKinds(): OfficialScorerSubmissio
 function resolveEvaluatorArchetypeCapability(
   archetypeId?: EvaluatorArchetypeId,
 ): EvaluatorArchetypeDefinition | null {
-  return archetypeId ? getEvaluatorArchetype(archetypeId) ?? null : null;
+  return archetypeId ? (getEvaluatorArchetype(archetypeId) ?? null) : null;
 }
 
 export function listAuthoringSubmissionCapabilities(): AuthoringSubmissionCapability[] {
@@ -1099,8 +1091,8 @@ export function resolveOfficialScorerAuthoringGuidanceForMetric(
   submissionKind: OfficialScorerSubmissionKind,
 ): OfficialScorerAuthoringGuidance | null {
   return (
-    resolveAuthoringSubmissionKindCapability(metricId, submissionKind)?.guidance ??
-    null
+    resolveAuthoringSubmissionKindCapability(metricId, submissionKind)
+      ?.guidance ?? null
   );
 }
 
@@ -1228,10 +1220,10 @@ function resolveDerivedScoringMount(input: {
       : {}),
     submissionFileName:
       input.submissionContract?.kind === "opaque_file"
-        ? deriveOpaqueMountFileName(
+        ? (deriveOpaqueMountFileName(
             input.mount.submissionFileName,
             input.submissionContract.file.extension,
-          ) ?? input.mount.submissionFileName
+          ) ?? input.mount.submissionFileName)
         : input.mount.submissionFileName,
   };
 }

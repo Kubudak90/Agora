@@ -1183,6 +1183,9 @@ Responsibilities:
 - validate the public `execution` object
 - validate `submission_contract`
 - validate template compatibility against the catalog
+- ensure the official scorer catalog does not advertise submission kinds that
+  the canonical `submission_contract` schema and active helper/runtime do not
+  support
 - validate that `execution.evaluation_artifact_id` points at one private
   artifact in the public spec
 - route mount resolution through the same submission-kind value that came from

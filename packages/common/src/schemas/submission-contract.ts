@@ -7,6 +7,12 @@ const csvMimeSchema = z.literal("text/csv");
 const jsonExtensionSchema = z.literal(".json");
 const jsonMimeSchema = z.literal("application/json");
 
+export const submissionContractKindSchema = z.enum([
+  "csv_table",
+  "json_file",
+  "opaque_file",
+]);
+
 const baseFileContractSchema = z.object({
   max_bytes: z
     .number()
@@ -115,6 +121,9 @@ export type SubmissionContractOutput = z.output<
   typeof submissionContractSchema
 >;
 export type SubmissionContractInput = z.input<typeof submissionContractSchema>;
+export type SubmissionContractKind = z.output<
+  typeof submissionContractKindSchema
+>;
 
 export function createCsvTableSubmissionContract(input: {
   requiredColumns: string[];
