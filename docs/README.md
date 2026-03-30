@@ -2,6 +2,12 @@
 
 Documentation index and reading order for the Agora repository.
 
+## Debugging Rule
+
+- For debugging, incident analysis, and implementation judgment, use the current codebase and recent relevant commits as the primary source of truth.
+- Use docs to understand intended design, operating procedure, and historical direction, or to detect drift between intended and actual behavior.
+- If docs and code disagree, treat that as drift to be called out explicitly rather than assuming the docs are current.
+
 ## Reading Order
 
 | # | Document | Question it answers | Audience |

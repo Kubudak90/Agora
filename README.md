@@ -47,6 +47,10 @@ flowchart TB
 
 Start with [`docs/README.md`](docs/README.md) for the full index and reading order.
 
+Debugging and implementation note:
+- Treat the current codebase and recent relevant commits as the primary source of truth for actual behavior.
+- Use docs to understand intended design, operating procedure, and drift, not as the primary basis for debugging or implementation judgment when code and docs diverge.
+
 | # | Document | What it answers |
 |---|----------|----------------|
 | 1 | [Product Guide](docs/product.md) | What is Agora and why? |

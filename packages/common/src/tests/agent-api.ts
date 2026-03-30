@@ -8,6 +8,8 @@ import {
   apiErrorResponseSchema,
   challengeRegistrationResponseSchema,
   challengeSolverStatusResponseSchema,
+  cliChallengeGetOutputSchema,
+  cliChallengeStatusOutputSchema,
   disableAgentNotificationWebhookResponseSchema,
   payoutClaimableWebhookPayloadSchema,
   registerAgentRequestSchema,
@@ -57,6 +59,35 @@ const registerResponse = registerAgentResponseSchema.parse({
   },
 });
 assert.equal(registerResponse.data.status, "existing_key_issued");
+
+const submissionStatusResponse = submissionStatusResponseSchema.parse({
+  data: {
+    refs: {
+      intentId: "11111111-1111-4111-8111-111111111111",
+      submissionId: null,
+      challengeId: "22222222-2222-4222-8222-222222222222",
+      challengeAddress: "0x0000000000000000000000000000000000000001",
+      onChainSubmissionId: 3,
+    },
+    phase: "onchain_seen",
+    submission: null,
+    proofBundle: null,
+    job: null,
+    lastError: null,
+    lastErrorPhase: null,
+    reasonCode: "unmatched_onchain_submission",
+    reasonOrigin: "intent_tracking",
+    scoringStatus: "pending",
+    statusDetail:
+      "On-chain submission observed, but the matching submission intent has not been projected yet.",
+    terminal: false,
+    recommendedPollSeconds: 15,
+  },
+});
+assert.equal(
+  submissionStatusResponse.data.reasonCode,
+  "unmatched_onchain_submission",
+);
 
 const meResponse = agentMeResponseSchema.parse({
   data: {
@@ -328,6 +359,38 @@ assert.equal(
   detailResponse.data.challenge.submission_helper?.workflow_version,
   "submission_helper_v1",
 );
+
+const cliChallengeView = cliChallengeGetOutputSchema.parse({
+  ...detailResponse.data,
+  solver_status: {
+    challenge_id: "11111111-1111-4111-8111-111111111111",
+    challenge_address: "0x0000000000000000000000000000000000000001",
+    solver_address: "0x0000000000000000000000000000000000000003",
+    status: "open",
+    max_submissions_per_solver: 3,
+    submissions_used: 1,
+    submissions_remaining: 2,
+    has_reached_submission_limit: false,
+    can_submit: true,
+    claimable: "0",
+    can_claim: false,
+  },
+});
+assert.equal(
+  cliChallengeView.solver_status?.solver_address,
+  "0x0000000000000000000000000000000000000003",
+);
+
+const cliChallengeStatus = cliChallengeStatusOutputSchema.parse({
+  challenge: detailResponse.data.challenge,
+  summary: {
+    countdown: "in 5m",
+    submissions: 0,
+    top_score: null,
+  },
+  solver_status: null,
+});
+assert.equal(cliChallengeStatus.summary.countdown, "in 5m");
 
 const challengeRegistration = challengeRegistrationResponseSchema.parse({
   data: {

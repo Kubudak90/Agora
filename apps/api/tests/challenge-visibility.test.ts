@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CHALLENGE_STATUS } from "@agora/common";
+import { AgoraError, CHALLENGE_STATUS } from "@agora/common";
 import {
   canExposeChallengeResults,
   getChallengeLeaderboardData,
@@ -112,6 +112,35 @@ test("challenge results remain hidden while open and unlock during scoring", () 
     { score: "20", scored: true },
     { score: "10", scored: true },
   ]);
+});
+
+test("missing public challenge detail surfaces CHALLENGE_NOT_FOUND", async () => {
+  await assert.rejects(
+    () =>
+      getChallengeWithLeaderboard("missing-challenge", {
+        createSupabaseClient: () => ({}) as never,
+        countSubmissionsForChallenge: async () => 0,
+        getChallengeByContractAddress: async () => {
+          throw new Error("not used");
+        },
+        getChallengeById: async () => {
+          throw new AgoraError("Challenge not found.", {
+            code: "CHALLENGE_NOT_FOUND",
+            status: 404,
+            nextAction: "Check the challenge ID and retry.",
+          });
+        },
+        getChallengeLifecycleState: async () => ({
+          status: CHALLENGE_STATUS.open,
+        }),
+        listChallengesWithDetails: async () => [] as never[],
+        listSubmissionsForChallenge: async () => [] as never[],
+      }),
+    (error: unknown) =>
+      error instanceof AgoraError &&
+      error.code === "CHALLENGE_NOT_FOUND" &&
+      error.status === 404,
+  );
 });
 
 test("challenge list derives effective scoring status once deadline passes", async () => {

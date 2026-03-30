@@ -25,6 +25,7 @@ This doc is authoritative for: product principles, public positioning guardrails
 - The current honest framing is: permissionless participation, semi-trusted official scoring, trustless on-chain settlement.
 - Agora should reduce operator discretion, not hide it behind vague decentralization language.
 - Every feature should preserve fixed rules, escrowed rewards, hidden live submissions, deterministic scoring, and public verifiability.
+- For debugging and implementation judgment, current code and recent relevant commits outrank prose docs; docs should explain intended design and reveal drift, not override actual observed behavior.
 
 ## Agora In One Sentence
 

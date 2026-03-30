@@ -27,22 +27,21 @@ import {
   SCORER_RUNTIME_CONFIG_FILE_NAME,
   SCORE_JOB_STATUS,
   type TrustedChallengeSpecOutput,
+  buildLifecycleCodeExecutionTrustedChallengeSpec,
+  buildLifecycleOpaqueExactMatchTrustedChallengeSpec,
+  buildLifecyclePredictionTrustedChallengeSpec,
+  buildLifecycleReproducibilityTrustedChallengeSpec,
   buildScorerRuntimeConfig,
-  createChallengeExecution,
-  createCsvTableEvaluationContract,
-  createCsvTableSubmissionContract,
-  createOpaqueFileEvaluationContract,
-  createOpaqueFileSubmissionContract,
   hasSubmissionSealWorkerConfig,
   importSubmissionSealPublicKey,
   loadConfig,
   readLifecycleE2ERuntimeConfig,
   resetConfigCache,
-  resolveOfficialScorerImage,
   resolvePinnedChallengeExecutionFromSpec,
   resolveRuntimePrivateKey,
   sanitizeChallengeSpecForPublish,
   sealSubmission,
+  validateTrustedChallengeSpec,
 } from "@agora/common";
 import {
   createSupabaseClient,
@@ -83,6 +82,7 @@ type LifecycleScenarioPrepared = {
 type LifecycleScenarioPrepareInput = {
   deadlineIso: string;
   disputeWindowHours: number;
+  recorder: LifecycleArtifactRecorder;
 };
 
 type LifecycleDirectAgentContext = {
@@ -104,6 +104,14 @@ type LifecycleZipEntry = {
   bytes: Uint8Array;
 };
 
+type LifecycleArtifactRecorder = {
+  runId: string;
+  baseDir: string;
+  writeJson: (relativePath: string, value: unknown) => Promise<void>;
+};
+
+type LifecycleArtifactPath = "api" | "chain" | "local_validation";
+
 function repoPath(...segments: string[]) {
   return path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
@@ -112,6 +120,29 @@ function repoPath(...segments: string[]) {
     "..",
     ...segments,
   );
+}
+
+function createLifecycleArtifactRecorder(
+  runId: string,
+): LifecycleArtifactRecorder {
+  const baseDir = path.resolve(
+    process.env.AGORA_LIFECYCLE_ARTIFACT_DIR ??
+      repoPath("artifacts", "smoke", "lifecycle", runId),
+  );
+
+  return {
+    runId,
+    baseDir,
+    async writeJson(relativePath: string, value: unknown) {
+      const targetPath = path.join(baseDir, relativePath);
+      await fs.mkdir(path.dirname(targetPath), { recursive: true });
+      await fs.writeFile(
+        targetPath,
+        `${JSON.stringify(value, null, 2)}\n`,
+        "utf8",
+      );
+    },
+  };
 }
 
 function sha256Hex(content: Uint8Array | string) {
@@ -474,291 +505,53 @@ async function ensureWalletMatchesOracle(
   }
 }
 
-function buildTrustedReproducibilitySpec(input: {
-  trainCid: string;
-  expectedCid: string;
-  deadlineIso: string;
-  disputeWindowHours: number;
-}) {
-  const scorerImage = resolveOfficialScorerImage("official_table_metric_v1");
-  if (!scorerImage) {
-    throw new Error("missing official table scorer image");
-  }
-
-  return {
-    schema_version: 5 as const,
-    id: `e2e-${Date.now()}`,
-    title: `E2E Reproducibility ${Date.now()}`,
-    description:
-      "End-to-end reproducibility flow using canonical worker scoring and settlement projection.",
-    domain: "other" as const,
-    type: "prediction" as const,
-    artifacts: [
-      {
-        artifact_id: "artifact-source",
-        role: "source_data",
-        visibility: "public" as const,
-        uri: input.trainCid,
-      },
-      {
-        artifact_id: "artifact-hidden",
-        role: "reference_output",
-        visibility: "private" as const,
-        uri: input.expectedCid,
-      },
-    ],
-    submission_privacy_mode: "sealed" as const,
-    execution: createChallengeExecution({
-      template: "official_table_metric_v1" as const,
-      scorerImage,
-      metric: "r2",
-      comparator: "maximize" as const,
-      evaluationArtifactUri: input.expectedCid,
-      evaluationContract: createCsvTableEvaluationContract({
-        requiredColumns: ["sample_id", "normalized_signal", "condition"],
-        idColumn: "sample_id",
-        valueColumn: "normalized_signal",
-        allowExtraColumns: true,
-      }),
-      policies: {
-        coverage_policy: "reject",
-        duplicate_id_policy: "reject",
-        invalid_value_policy: "reject",
-      },
-    }),
-    submission_contract: createCsvTableSubmissionContract({
-      requiredColumns: ["sample_id", "normalized_signal", "condition"],
-      idColumn: "sample_id",
-      valueColumn: "normalized_signal",
-    }),
-    reward: {
-      total: String(E2E_REWARD_USDC),
-      distribution: "top_3" as const,
-    },
-    deadline: input.deadlineIso,
-    dispute_window_hours: input.disputeWindowHours,
-    lab_tba: ZERO_ADDRESS,
-  };
-}
-
-function buildTrustedPredictionSpec(input: {
-  trainCid: string;
-  testCid: string;
-  hiddenLabelsCid: string;
-  deadlineIso: string;
-  disputeWindowHours: number;
-}) {
-  const scorerImage = resolveOfficialScorerImage("official_table_metric_v1");
-  if (!scorerImage) {
-    throw new Error("missing official table scorer image");
-  }
-
-  return {
-    schema_version: 5 as const,
-    id: `e2e-prediction-${Date.now()}`,
-    title: `E2E Prediction ${Date.now()}`,
-    description:
-      "End-to-end prediction flow using the regression scorer, hidden labels, and on-chain settlement.",
-    domain: "other" as const,
-    type: "prediction" as const,
-    artifacts: [
-      {
-        artifact_id: "artifact-train",
-        role: "training_data",
-        visibility: "public" as const,
-        uri: input.trainCid,
-      },
-      {
-        artifact_id: "artifact-features",
-        role: "evaluation_features",
-        visibility: "public" as const,
-        uri: input.testCid,
-      },
-      {
-        artifact_id: "artifact-hidden",
-        role: "hidden_labels",
-        visibility: "private" as const,
-        uri: input.hiddenLabelsCid,
-      },
-    ],
-    submission_privacy_mode: "sealed" as const,
-    execution: createChallengeExecution({
-      template: "official_table_metric_v1" as const,
-      scorerImage,
-      metric: "r2",
-      comparator: "maximize" as const,
-      evaluationArtifactUri: input.hiddenLabelsCid,
-      evaluationContract: createCsvTableEvaluationContract({
-        requiredColumns: ["id", "label"],
-        idColumn: "id",
-        valueColumn: "label",
-      }),
-      policies: {
-        coverage_policy: "reject",
-        duplicate_id_policy: "reject",
-        invalid_value_policy: "reject",
-      },
-    }),
-    submission_contract: createCsvTableSubmissionContract({
-      requiredColumns: ["id", "prediction"],
-      idColumn: "id",
-      valueColumn: "prediction",
-    }),
-    reward: {
-      total: String(E2E_REWARD_USDC),
-      distribution: "top_3" as const,
-    },
-    deadline: input.deadlineIso,
-    dispute_window_hours: input.disputeWindowHours,
-    lab_tba: ZERO_ADDRESS,
-  };
-}
-
-function buildTrustedOpaqueExactMatchSpec(input: {
-  promptCid: string;
-  hiddenReferenceCid: string;
-  deadlineIso: string;
-  disputeWindowHours: number;
-}) {
-  const scorerImage = resolveOfficialScorerImage("official_exact_match_v1");
-  if (!scorerImage) {
-    throw new Error("missing official exact-match scorer image");
-  }
-
-  return {
-    schema_version: 5 as const,
-    id: `e2e-opaque-${Date.now()}`,
-    title: `E2E Opaque Exact Match ${Date.now()}`,
-    description:
-      "End-to-end opaque exact-match flow using a Python submission artifact.",
-    domain: "other" as const,
-    type: "custom" as const,
-    artifacts: [
-      {
-        artifact_id: "artifact-prompt",
-        role: "supporting_context",
-        visibility: "public" as const,
-        uri: input.promptCid,
-        file_name: "solver_prompt.md",
-        mime_type: "text/markdown",
-      },
-      {
-        artifact_id: "artifact-hidden-script",
-        role: "hidden_labels",
-        visibility: "private" as const,
-        uri: input.hiddenReferenceCid,
-        file_name: "reference_solution.py",
-        mime_type: "text/x-python",
-      },
-    ],
-    submission_privacy_mode: "sealed" as const,
-    execution: createChallengeExecution({
-      template: "official_exact_match_v1" as const,
-      scorerImage,
-      metric: "exact_match",
-      comparator: "maximize" as const,
-      evaluationArtifactUri: input.hiddenReferenceCid,
-      evaluationContract: createOpaqueFileEvaluationContract({
-        extension: ".py",
-        mime: "text/x-python",
-      }),
-      policies: {
-        coverage_policy: "ignore",
-        duplicate_id_policy: "ignore",
-        invalid_value_policy: "ignore",
-      },
-    }),
-    submission_contract: createOpaqueFileSubmissionContract({
-      extension: ".py",
-      mime: "text/x-python",
-    }),
-    reward: {
-      total: String(E2E_REWARD_USDC),
-      distribution: "top_3" as const,
-    },
-    deadline: input.deadlineIso,
-    dispute_window_hours: input.disputeWindowHours,
-    lab_tba: ZERO_ADDRESS,
-  };
-}
-
-function buildTrustedCodeExecutionSpec(input: {
-  promptCid: string;
-  hiddenHarnessCid: string;
-  deadlineIso: string;
-  disputeWindowHours: number;
-}) {
-  const scorerImage = resolveOfficialScorerImage("official_code_execution_v1");
-  if (!scorerImage) {
-    throw new Error("missing official code-execution scorer image");
-  }
-
-  return {
-    schema_version: 5 as const,
-    id: `e2e-code-execution-${Date.now()}`,
-    title: `E2E Code Execution ${Date.now()}`,
-    description:
-      "End-to-end Python execution flow using a hidden deterministic stdin/stdout harness bundle.",
-    domain: "other" as const,
-    type: "custom" as const,
-    artifacts: [
-      {
-        artifact_id: "artifact-prompt",
-        role: "supporting_context",
-        visibility: "public" as const,
-        uri: input.promptCid,
-        file_name: "solver_prompt.md",
-        mime_type: "text/markdown",
-      },
-      {
-        artifact_id: "artifact-hidden-harness",
-        role: "evaluation_harness",
-        visibility: "private" as const,
-        uri: input.hiddenHarnessCid,
-        file_name: "hidden_harness.zip",
-        mime_type: "application/zip",
-      },
-    ],
-    submission_privacy_mode: "sealed" as const,
-    execution: createChallengeExecution({
-      template: "official_code_execution_v1" as const,
-      scorerImage,
-      metric: "pass_rate",
-      comparator: "maximize" as const,
-      evaluationArtifactUri: input.hiddenHarnessCid,
-      evaluationContract: createOpaqueFileEvaluationContract({
-        extension: ".zip",
-        mime: "application/zip",
-      }),
-      policies: {
-        coverage_policy: "ignore",
-        duplicate_id_policy: "ignore",
-        invalid_value_policy: "ignore",
-      },
-    }),
-    submission_contract: createOpaqueFileSubmissionContract({
-      extension: ".py",
-      mime: "text/x-python",
-    }),
-    reward: {
-      total: String(E2E_REWARD_USDC),
-      distribution: "top_3" as const,
-    },
-    deadline: input.deadlineIso,
-    dispute_window_hours: input.disputeWindowHours,
-    lab_tba: ZERO_ADDRESS,
-  };
-}
-
 async function pinChallengeSpecPair(input: {
   label: string;
   trustedSpec: TrustedChallengeSpecOutput;
+  recorder: LifecycleArtifactRecorder;
 }) {
-  return {
-    publicSpecCid: await pinJSON(
-      `e2e-${input.label}-public-spec.json`,
-      sanitizeChallengeSpecForPublish(input.trustedSpec),
+  const publicSpec = sanitizeChallengeSpecForPublish(input.trustedSpec);
+  const validation = validateTrustedChallengeSpec(
+    input.trustedSpec,
+    loadConfig().AGORA_CHAIN_ID,
+  );
+
+  await Promise.all([
+    input.recorder.writeJson(
+      `scenarios/${input.label}/trusted-spec.json`,
+      input.trustedSpec,
     ),
+    input.recorder.writeJson(
+      `scenarios/${input.label}/public-spec.json`,
+      publicSpec,
+    ),
+    input.recorder.writeJson(
+      `scenarios/${input.label}/trusted-spec.validation.json`,
+      validation.success
+        ? { ok: true, issues: [] }
+        : { ok: false, issues: validation.error.issues },
+    ),
+  ]);
+
+  if (!validation.success) {
+    throw new Error(
+      "Lifecycle E2E produced an invalid trusted challenge spec. Next step: inspect the persisted validation artifact and fix the shared builder before retrying.",
+    );
+  }
+
+  const publicSpecCid = await pinJSON(
+    `e2e-${input.label}-public-spec.json`,
+    publicSpec,
+  );
+  await input.recorder.writeJson(`scenarios/${input.label}/metadata.json`, {
+    lane: "direct_trusted_spec",
+    entrypoint: "createChallenge",
+    challenge_spec_id: input.trustedSpec.id,
+    public_spec_cid: publicSpecCid,
+  });
+
+  return {
+    publicSpecCid,
     trustedSpec: input.trustedSpec,
   };
 }
@@ -924,16 +717,44 @@ async function registerTrackedChallenge(input: {
 async function expectJsonResponse<T>(
   response: Response,
   label: string,
+  artifact?: {
+    recorder: LifecycleArtifactRecorder;
+    relativePath: string;
+    path: LifecycleArtifactPath;
+    failureOrigin?: "api_rejection";
+    acceptedStatuses?: readonly number[];
+  },
 ): Promise<T> {
   const raw = await response.text();
   let body: unknown;
+  let parseError: string | null = null;
   try {
     body = raw.length > 0 ? JSON.parse(raw) : null;
-  } catch {
+  } catch (error) {
+    body = null;
+    parseError = error instanceof Error ? error.message : String(error);
+  }
+
+  const acceptedStatuses = artifact?.acceptedStatuses ?? [200];
+  await artifact?.recorder.writeJson(artifact.relativePath, {
+    label,
+    path: artifact.path,
+    status: response.status,
+    accepted_statuses: acceptedStatuses,
+    ok: acceptedStatuses.includes(response.status),
+    failure_origin: acceptedStatuses.includes(response.status)
+      ? null
+      : (artifact.failureOrigin ?? "api_rejection"),
+    parse_error: parseError,
+    body,
+    raw,
+  });
+
+  if (parseError) {
     throw new Error(`${label} returned non-JSON response: ${raw}`);
   }
 
-  if (!response.ok) {
+  if (!acceptedStatuses.includes(response.status)) {
     throw new Error(
       `${label} failed with ${response.status}: ${JSON.stringify(body)}`,
     );
@@ -947,8 +768,9 @@ async function runAuthoringLifecycleSmoke(input: {
   db: ReturnType<typeof createSupabaseClient>;
   publicClient: ReturnType<typeof getPublicClient>;
   accountAddress: `0x${string}`;
+  recorder: LifecycleArtifactRecorder;
 }): Promise<LifecycleDirectAgentContext> {
-  const { app, db, publicClient, accountAddress } = input;
+  const { app, db, publicClient, accountAddress, recorder } = input;
   const normalizedAccountAddress =
     accountAddress.toLowerCase() as `0x${string}`;
   const now = Date.now();
@@ -959,6 +781,15 @@ async function runAuthoringLifecycleSmoke(input: {
 
   console.log("\n=== AUTHORING LIFECYCLE ===\n");
 
+  const registerRequest = {
+    telegram_bot_id: `authoring-smoke-${now}`,
+    agent_name: "Lifecycle smoke agent",
+    key_label: "lifecycle-smoke",
+  };
+  await recorder.writeJson("authoring/register.request.json", {
+    path: "api",
+    payload: registerRequest,
+  });
   const registerBody = await expectJsonResponse<{
     data: {
       agent_id: string;
@@ -969,14 +800,15 @@ async function runAuthoringLifecycleSmoke(input: {
       new Request("http://localhost/api/agents/register", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          telegram_bot_id: `authoring-smoke-${now}`,
-          agent_name: "Lifecycle smoke agent",
-          key_label: "lifecycle-smoke",
-        }),
+        body: JSON.stringify(registerRequest),
       }),
     ),
     "agent register",
+    {
+      recorder,
+      relativePath: "authoring/register.response.json",
+      path: "api",
+    },
   );
   const agentId = registerBody.data.agent_id;
   const authorization = `Bearer ${registerBody.data.api_key}`;
@@ -987,6 +819,24 @@ async function runAuthoringLifecycleSmoke(input: {
   } as const;
   console.log("1. Agent registered:", agentId);
 
+  const createRequest = {
+    intent: {
+      title: `Lifecycle authoring challenge ${now}`,
+      description: "Predict numeric response values for a hidden holdout.",
+      payout_condition: "Lowest RMSE wins.",
+      reward_total: "1",
+      distribution: "winner_take_all",
+      deadline: deadlineIso,
+      dispute_window_hours: readLifecycleE2ERuntimeConfig().disputeWindowHours,
+      domain: "omics",
+      tags: [],
+      timezone: "UTC",
+    },
+  };
+  await recorder.writeJson("authoring/create.request.json", {
+    path: "api",
+    payload: createRequest,
+  });
   const createBody = await expectJsonResponse<{
     data: {
       id: string;
@@ -1001,25 +851,15 @@ async function runAuthoringLifecycleSmoke(input: {
           "content-type": "application/json",
           ...authoringTelemetryHeaders,
         },
-        body: JSON.stringify({
-          intent: {
-            title: `Lifecycle authoring challenge ${now}`,
-            description:
-              "Predict numeric response values for a hidden holdout.",
-            payout_condition: "Lowest RMSE wins.",
-            reward_total: "1",
-            distribution: "winner_take_all",
-            deadline: deadlineIso,
-            dispute_window_hours:
-              readLifecycleE2ERuntimeConfig().disputeWindowHours,
-            domain: "omics",
-            tags: [],
-            timezone: "UTC",
-          },
-        }),
+        body: JSON.stringify(createRequest),
       }),
     ),
     "authoring create",
+    {
+      recorder,
+      relativePath: "authoring/create.response.json",
+      path: "api",
+    },
   );
   if (createBody.data.state !== "awaiting_input") {
     throw new Error(
@@ -1060,10 +900,38 @@ async function runAuthoringLifecycleSmoke(input: {
       }),
     ),
     "authoring upload",
+    {
+      recorder,
+      relativePath: "authoring/upload.response.json",
+      path: "api",
+    },
   );
   const artifactId = uploadBody.data.artifact_id;
+  await recorder.writeJson("authoring/upload.request.json", {
+    path: "api",
+    payload: {
+      file_name: "hidden_labels.csv",
+      mime_type: "text/csv",
+      bytes: hiddenLabelsBytes.byteLength,
+    },
+  });
   console.log("3. Artifact uploaded:", artifactId);
 
+  const patchRequest = {
+    execution: {
+      metric: "rmse",
+      evaluation_artifact_id: artifactId,
+      evaluation_id_column: "id",
+      evaluation_value_column: "label",
+      submission_id_column: "id",
+      submission_value_column: "predicted_value",
+    },
+    files: [{ type: "artifact", artifact_id: artifactId }],
+  };
+  await recorder.writeJson("authoring/patch.request.json", {
+    path: "api",
+    payload: patchRequest,
+  });
   const patchBody = await expectJsonResponse<{
     data: {
       state: string;
@@ -1086,20 +954,15 @@ async function runAuthoringLifecycleSmoke(input: {
           "content-type": "application/json",
           ...authoringTelemetryHeaders,
         },
-        body: JSON.stringify({
-          execution: {
-            metric: "rmse",
-            evaluation_artifact_id: artifactId,
-            evaluation_id_column: "id",
-            evaluation_value_column: "label",
-            submission_id_column: "id",
-            submission_value_column: "predicted_value",
-          },
-          files: [{ type: "artifact", artifact_id: artifactId }],
-        }),
+        body: JSON.stringify(patchRequest),
       }),
     ),
     "authoring patch",
+    {
+      recorder,
+      relativePath: "authoring/patch.response.json",
+      path: "api",
+    },
   );
   if (patchBody.data.state !== "ready") {
     throw new Error(
@@ -1116,6 +979,14 @@ async function runAuthoringLifecycleSmoke(input: {
   }
   console.log("4. Session compiled to ready");
 
+  const publishRequest = {
+    confirm_publish: true,
+    publish_wallet_address: normalizedAccountAddress,
+  };
+  await recorder.writeJson("authoring/publish.request.json", {
+    path: "api",
+    payload: publishRequest,
+  });
   const publishBody = await expectJsonResponse<{
     data: {
       spec_cid: string;
@@ -1155,14 +1026,16 @@ async function runAuthoringLifecycleSmoke(input: {
             "content-type": "application/json",
             ...authoringTelemetryHeaders,
           },
-          body: JSON.stringify({
-            confirm_publish: true,
-            publish_wallet_address: normalizedAccountAddress,
-          }),
+          body: JSON.stringify(publishRequest),
         },
       ),
     ),
     "authoring publish",
+    {
+      recorder,
+      relativePath: "authoring/publish.response.json",
+      path: "api",
+    },
   );
   const rewardUnits = BigInt(publishBody.data.reward_units);
   if (rewardUnits % 1_000_000n !== 0n) {
@@ -1249,6 +1122,13 @@ async function runAuthoringLifecycleSmoke(input: {
   await publicClient.waitForTransactionReceipt({ hash: createTxHash });
   console.log("7. Publish transaction sent:", createTxHash);
 
+  const confirmPublishRequest = {
+    tx_hash: createTxHash,
+  };
+  await recorder.writeJson("authoring/confirm-publish.request.json", {
+    path: "api",
+    payload: confirmPublishRequest,
+  });
   const confirmBody = await expectJsonResponse<{
     data: {
       state: string;
@@ -1268,13 +1148,16 @@ async function runAuthoringLifecycleSmoke(input: {
             "content-type": "application/json",
             ...authoringTelemetryHeaders,
           },
-          body: JSON.stringify({
-            tx_hash: createTxHash,
-          }),
+          body: JSON.stringify(confirmPublishRequest),
         },
       ),
     ),
     "authoring confirm-publish",
+    {
+      recorder,
+      relativePath: "authoring/confirm-publish.response.json",
+      path: "api",
+    },
   );
   if (confirmBody.data.state !== "published") {
     throw new Error(
@@ -1296,6 +1179,10 @@ async function runAuthoringLifecycleSmoke(input: {
       "Authoring confirm-publish completed without canonical challenge references.",
     );
   }
+  await recorder.writeJson("authoring/confirm-publish-replay.request.json", {
+    path: "api",
+    payload: confirmPublishRequest,
+  });
   const confirmReplayBody = await expectJsonResponse<{
     data: {
       state: string;
@@ -1313,13 +1200,16 @@ async function runAuthoringLifecycleSmoke(input: {
             "content-type": "application/json",
             ...authoringTelemetryHeaders,
           },
-          body: JSON.stringify({
-            tx_hash: createTxHash,
-          }),
+          body: JSON.stringify(confirmPublishRequest),
         },
       ),
     ),
     "authoring confirm-publish replay",
+    {
+      recorder,
+      relativePath: "authoring/confirm-publish-replay.response.json",
+      path: "api",
+    },
   );
   if (
     confirmReplayBody.data.state !== "published" ||
@@ -1345,6 +1235,15 @@ async function runAuthoringLifecycleSmoke(input: {
   console.log(
     "8. Confirm-publish registered the challenge and preserved ownership",
   );
+
+  await recorder.writeJson("authoring/metadata.json", {
+    lane: "agent_authoring",
+    trace_id: authoringTelemetryHeaders["x-agora-trace-id"],
+    agent_id: agentId,
+    session_id: sessionId,
+    challenge_id: confirmBody.data.challenge_id,
+    challenge_address: confirmBody.data.contract_address,
+  });
 
   return {
     agentId,
@@ -1430,15 +1329,20 @@ async function prepareReproducibilityScenario(
     "e2e-expected-output.csv",
   );
 
-  const trustedSpec = buildTrustedReproducibilitySpec({
+  const scenarioTimestamp = Date.now();
+  const trustedSpec = buildLifecycleReproducibilityTrustedChallengeSpec({
+    id: `e2e-${scenarioTimestamp}`,
+    title: `E2E Reproducibility ${scenarioTimestamp}`,
     trainCid,
     expectedCid,
     deadlineIso: input.deadlineIso,
     disputeWindowHours: input.disputeWindowHours,
+    rewardTotalUsdc: String(E2E_REWARD_USDC),
   });
   const { publicSpecCid } = await pinChallengeSpecPair({
     label: "reproducibility",
     trustedSpec,
+    recorder: input.recorder,
   });
 
   return {
@@ -1597,16 +1501,21 @@ async function preparePredictionScenario(input: LifecycleScenarioPrepareInput) {
     "e2e-prediction-hidden-labels.csv",
   );
 
-  const trustedSpec = buildTrustedPredictionSpec({
+  const scenarioTimestamp = Date.now();
+  const trustedSpec = buildLifecyclePredictionTrustedChallengeSpec({
+    id: `e2e-prediction-${scenarioTimestamp}`,
+    title: `E2E Prediction ${scenarioTimestamp}`,
     trainCid,
     testCid,
     hiddenLabelsCid,
     deadlineIso: input.deadlineIso,
     disputeWindowHours: input.disputeWindowHours,
+    rewardTotalUsdc: String(E2E_REWARD_USDC),
   });
   const { publicSpecCid } = await pinChallengeSpecPair({
     label: "prediction",
     trustedSpec,
+    recorder: input.recorder,
   });
 
   return {
@@ -1632,15 +1541,20 @@ async function prepareOpaqueExactMatchScenario(
     "e2e-opaque-reference-solution.py",
   );
 
-  const trustedSpec = buildTrustedOpaqueExactMatchSpec({
+  const scenarioTimestamp = Date.now();
+  const trustedSpec = buildLifecycleOpaqueExactMatchTrustedChallengeSpec({
+    id: `e2e-opaque-${scenarioTimestamp}`,
+    title: `E2E Opaque Exact Match ${scenarioTimestamp}`,
     promptCid,
     hiddenReferenceCid,
     deadlineIso: input.deadlineIso,
     disputeWindowHours: input.disputeWindowHours,
+    rewardTotalUsdc: String(E2E_REWARD_USDC),
   });
   const { publicSpecCid } = await pinChallengeSpecPair({
     label: "opaque-exact-match",
     trustedSpec,
+    recorder: input.recorder,
   });
 
   return {
@@ -1682,15 +1596,20 @@ async function prepareCodeExecutionScenario(
     "e2e-code-execution-harness.zip",
   );
 
-  const trustedSpec = buildTrustedCodeExecutionSpec({
+  const scenarioTimestamp = Date.now();
+  const trustedSpec = buildLifecycleCodeExecutionTrustedChallengeSpec({
+    id: `e2e-code-execution-${scenarioTimestamp}`,
+    title: `E2E Code Execution ${scenarioTimestamp}`,
     promptCid,
     hiddenHarnessCid,
     deadlineIso: input.deadlineIso,
     disputeWindowHours: input.disputeWindowHours,
+    rewardTotalUsdc: String(E2E_REWARD_USDC),
   });
   const { publicSpecCid } = await pinChallengeSpecPair({
     label: "code-execution",
     trustedSpec,
+    recorder: input.recorder,
   });
 
   return {
@@ -1717,9 +1636,17 @@ async function runLifecycleScenario(input: {
   accountAddress: `0x${string}`;
   directAgent: LifecycleDirectAgentContext;
   prepared: LifecycleScenarioPrepared;
+  recorder: LifecycleArtifactRecorder;
 }) {
-  const { db, publicClient, app, accountAddress, directAgent, prepared } =
-    input;
+  const {
+    db,
+    publicClient,
+    app,
+    accountAddress,
+    directAgent,
+    prepared,
+    recorder,
+  } = input;
   const config = loadConfig();
   const lifecycleE2EConfig = readLifecycleE2ERuntimeConfig();
   const submissionTelemetryHeaders = {
@@ -1728,6 +1655,7 @@ async function runLifecycleScenario(input: {
     "x-agora-client-name": "lifecycle-smoke",
     "x-agora-client-version": "1.0.0",
   } as const;
+  const scenarioPrefix = `scenarios/${prepared.label}`;
 
   console.log(`\n=== E2E TEST: ${prepared.label} ===\n`);
   console.log("1. Base fixtures pinned");
@@ -1759,6 +1687,12 @@ async function runLifecycleScenario(input: {
     hash: createTxHash,
   });
   const { challengeAddress } = parseChallengeCreatedReceipt(createReceipt);
+  await recorder.writeJson(`${scenarioPrefix}/chain.challenge.json`, {
+    path: "chain",
+    approve_tx_hash: approveTxHash,
+    create_tx_hash: createTxHash,
+    challenge_address: challengeAddress,
+  });
   console.log("2. Challenge created:", challengeAddress);
 
   const registration = await registerTrackedChallenge({
@@ -1782,6 +1716,12 @@ async function runLifecycleScenario(input: {
     );
   }
 
+  await recorder.writeJson(`${scenarioPrefix}/challenge.registration.json`, {
+    path: "api",
+    challenge_id: registration.challengeId,
+    challenge_address: challengeAddress,
+  });
+
   const submissionCid = await (async () => {
     const publicKeyPem = config.AGORA_SUBMISSION_SEAL_PUBLIC_KEY_PEM;
     const keyId = config.AGORA_SUBMISSION_SEAL_KEY_ID;
@@ -1803,31 +1743,44 @@ async function runLifecycleScenario(input: {
     });
     return pinJSON(`e2e-${prepared.label}-sealed-submission.json`, envelope);
   })();
+  await recorder.writeJson(`${scenarioPrefix}/submission.sealed.json`, {
+    path: "local_validation",
+    challenge_id: challenge.id,
+    result_cid: submissionCid,
+    file_name: path.basename(prepared.submissionSourcePath),
+  });
   console.log("4. Submission payload pinned (sealed path)");
 
-  const intentResponse = await app.request(
-    new Request("http://localhost/api/submissions/intent", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...submissionTelemetryHeaders,
-      },
-      body: JSON.stringify({
-        challengeId: challenge.id,
-        solverAddress: accountAddress.toLowerCase(),
-        resultCid: submissionCid,
-        resultFormat: "sealed_submission_v2",
-      }),
-    }),
-  );
-  if (intentResponse.status !== 200) {
-    throw new Error(
-      `Submission intent creation failed (${intentResponse.status}): ${await intentResponse.text()}`,
-    );
-  }
-  const intentBody = (await intentResponse.json()) as {
-    data?: { intentId?: string; resultHash?: `0x${string}` };
+  const intentRequest = {
+    challengeId: challenge.id,
+    solverAddress: accountAddress.toLowerCase(),
+    resultCid: submissionCid,
+    resultFormat: "sealed_submission_v2",
   };
+  await recorder.writeJson(`${scenarioPrefix}/submission-intent.request.json`, {
+    path: "api",
+    payload: intentRequest,
+  });
+  const intentBody = await expectJsonResponse<{
+    data?: { intentId?: string; resultHash?: `0x${string}` };
+  }>(
+    await app.request(
+      new Request("http://localhost/api/submissions/intent", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...submissionTelemetryHeaders,
+        },
+        body: JSON.stringify(intentRequest),
+      }),
+    ),
+    "submission intent",
+    {
+      recorder,
+      relativePath: `${scenarioPrefix}/submission-intent.response.json`,
+      path: "api",
+    },
+  );
   const resultHash = intentBody.data?.resultHash;
   const intentId = intentBody.data?.intentId;
   if (!resultHash) {
@@ -1848,36 +1801,52 @@ async function runLifecycleScenario(input: {
     submitReceipt,
     challengeAddress,
   );
+  await recorder.writeJson(`${scenarioPrefix}/chain.submission.json`, {
+    path: "chain",
+    submit_tx_hash: submitTxHash,
+    on_chain_submission_id: onChainSubmissionId,
+  });
   console.log("4. Submission posted:", submitTxHash);
 
-  const submissionResponse = await app.request(
-    new Request("http://localhost/api/submissions", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...submissionTelemetryHeaders,
-      },
-      body: JSON.stringify({
-        challengeId: challenge.id,
-        intentId,
-        resultCid: submissionCid,
-        resultFormat: "sealed_submission_v2",
-        txHash: submitTxHash,
-      }),
-    }),
+  const submissionRequest = {
+    challengeId: challenge.id,
+    intentId,
+    resultCid: submissionCid,
+    resultFormat: "sealed_submission_v2",
+    txHash: submitTxHash,
+  };
+  await recorder.writeJson(
+    `${scenarioPrefix}/submission-registration.request.json`,
+    {
+      path: "api",
+      payload: submissionRequest,
+    },
   );
-  if (submissionResponse.status !== 200 && submissionResponse.status !== 202) {
-    throw new Error(
-      `Submission projection failed (${submissionResponse.status}): ${await submissionResponse.text()}`,
-    );
-  }
-  const submissionBody = (await submissionResponse.json()) as {
+  const submissionBody = await expectJsonResponse<{
     data?: {
       submission?: { id?: string };
       phase?: string;
       warning?: { code?: string; message?: string } | null;
     };
-  };
+  }>(
+    await app.request(
+      new Request("http://localhost/api/submissions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...submissionTelemetryHeaders,
+        },
+        body: JSON.stringify(submissionRequest),
+      }),
+    ),
+    "submission registration",
+    {
+      recorder,
+      relativePath: `${scenarioPrefix}/submission-registration.response.json`,
+      path: "api",
+      acceptedStatuses: [200, 202],
+    },
+  );
   const submissionId = submissionBody.data?.submission?.id;
   if (!submissionId) {
     throw new Error("Submission route succeeded without a submission id.");
@@ -2097,6 +2066,14 @@ export async function runLifecycleE2E() {
   );
 
   const db = createSupabaseClient(true);
+  const recorder = createLifecycleArtifactRecorder(
+    new Date().toISOString().replace(/[:.]/g, "-"),
+  );
+  await recorder.writeJson("metadata.json", {
+    run_id: recorder.runId,
+    entrypoint: "lifecycle-smoke",
+    started_at: new Date().toISOString(),
+  });
   const getRuntimeReadiness = createApiRuntimeReadinessProbe();
   const app = createApp({ getRuntimeReadiness });
   await waitFor("local API runtime readiness", async () => {
@@ -2108,6 +2085,7 @@ export async function runLifecycleE2E() {
     db,
     publicClient,
     accountAddress: account.address,
+    recorder,
   });
   const prepareScenarios = [
     prepareReproducibilityScenario,
@@ -2123,6 +2101,7 @@ export async function runLifecycleE2E() {
         Number(latestBlock.timestamp + BigInt(E2E_DEADLINE_SECONDS)) * 1000,
       ).toISOString(),
       disputeWindowHours: lifecycleE2EConfig.disputeWindowHours,
+      recorder,
     });
     try {
       await runLifecycleScenario({
@@ -2132,6 +2111,7 @@ export async function runLifecycleE2E() {
         accountAddress: account.address,
         directAgent,
         prepared,
+        recorder,
       });
     } finally {
       await prepared.cleanup?.();

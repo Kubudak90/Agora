@@ -46,6 +46,9 @@ jobs:
           node --check scripts/local-lifecycle-smoke.mjs
           node --check scripts/assert-local-smoke-env.mjs
 
+      - name: Verify runner contract boundaries
+        run: node scripts/check-runner-contract-boundaries.mjs
+
       - name: Verify ABI sync
         run: pnpm abi:check
 

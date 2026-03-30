@@ -174,6 +174,34 @@ export async function listUnmatchedSubmissionsForChallenge(
   return (data as UnmatchedSubmissionRow[] | null) ?? [];
 }
 
+export async function listUnmatchedSubmissionsOlderThan(
+  db: AgoraDbClient,
+  input: {
+    olderThanIso: string;
+    limit?: number;
+  },
+) {
+  let query = db
+    .from("unmatched_submissions")
+    .select("*")
+    .lte("first_seen_at", input.olderThanIso)
+    .order("first_seen_at", { ascending: true });
+
+  if (typeof input.limit === "number") {
+    query = query.limit(input.limit);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    throw new Error(
+      `Failed to list stale unmatched submissions: ${error.message}`,
+    );
+  }
+
+  return (data as UnmatchedSubmissionRow[] | null) ?? [];
+}
+
 export async function countUnmatchedSubmissions(
   db: AgoraDbClient,
   input?: {

@@ -26,6 +26,13 @@ import {
   createJsonFileSubmissionContract,
   createOpaqueFileSubmissionContract,
 } from "../schemas/submission-contract.js";
+import {
+  buildHostedSmokeTrustedChallengeSpec,
+  buildLifecycleCodeExecutionTrustedChallengeSpec,
+  buildLifecycleOpaqueExactMatchTrustedChallengeSpec,
+  buildLifecyclePredictionTrustedChallengeSpec,
+  buildLifecycleReproducibilityTrustedChallengeSpec,
+} from "../smoke-challenge-specs.js";
 
 const scorerImage = resolveOfficialScorerImage("official_table_metric_v1");
 if (!scorerImage) {
@@ -251,6 +258,79 @@ const jsonSample = trustedChallengeSpecSchema.safeParse({
   submission_contract: createJsonFileSubmissionContract(),
 });
 assert.equal(jsonSample.success, true, "json spec should validate");
+
+const hostedSmokeSpec = buildHostedSmokeTrustedChallengeSpec({
+  id: "hosted-smoke-001",
+  title: "Hosted smoke",
+  deadlineIso: "2026-04-01T00:00:00Z",
+  disputeWindowHours: 0,
+  trainingDataUri: "ipfs://QmTrain",
+  hiddenReferenceUri: "ipfs://QmHiddenLabels",
+});
+assert.equal(
+  validateTrustedChallengeSpec(hostedSmokeSpec, 84532).success,
+  true,
+  "hosted smoke spec builder should emit a canonical trusted challenge spec",
+);
+
+const lifecycleReproducibilitySpec =
+  buildLifecycleReproducibilityTrustedChallengeSpec({
+    id: "lifecycle-repro-001",
+    title: "Lifecycle reproducibility",
+    deadlineIso: "2026-04-01T00:00:00Z",
+    disputeWindowHours: 0,
+    trainCid: "ipfs://QmTrain",
+    expectedCid: "ipfs://QmExpected",
+  });
+assert.equal(
+  validateTrustedChallengeSpec(lifecycleReproducibilitySpec, 84532).success,
+  true,
+  "lifecycle reproducibility builder should emit a canonical trusted challenge spec",
+);
+
+const lifecyclePredictionSpec = buildLifecyclePredictionTrustedChallengeSpec({
+  id: "lifecycle-prediction-001",
+  title: "Lifecycle prediction",
+  deadlineIso: "2026-04-01T00:00:00Z",
+  disputeWindowHours: 0,
+  trainCid: "ipfs://QmTrain",
+  testCid: "ipfs://QmTest",
+  hiddenLabelsCid: "ipfs://QmHiddenLabels",
+});
+assert.equal(
+  validateTrustedChallengeSpec(lifecyclePredictionSpec, 84532).success,
+  true,
+  "lifecycle prediction builder should emit a canonical trusted challenge spec",
+);
+
+const lifecycleOpaqueSpec = buildLifecycleOpaqueExactMatchTrustedChallengeSpec({
+  id: "lifecycle-opaque-001",
+  title: "Lifecycle opaque",
+  deadlineIso: "2026-04-01T00:00:00Z",
+  disputeWindowHours: 0,
+  promptCid: "ipfs://QmPrompt",
+  hiddenReferenceCid: "ipfs://QmReference",
+});
+assert.equal(
+  validateTrustedChallengeSpec(lifecycleOpaqueSpec, 84532).success,
+  true,
+  "lifecycle opaque exact-match builder should emit a canonical trusted challenge spec",
+);
+
+const lifecycleCodeExecutionSpec =
+  buildLifecycleCodeExecutionTrustedChallengeSpec({
+    id: "lifecycle-code-001",
+    title: "Lifecycle code execution",
+    deadlineIso: "2026-04-01T00:00:00Z",
+    disputeWindowHours: 0,
+    promptCid: "ipfs://QmPrompt",
+    hiddenHarnessCid: "ipfs://QmHarness",
+  });
+assert.equal(
+  validateTrustedChallengeSpec(lifecycleCodeExecutionSpec, 84532).success,
+  true,
+  "lifecycle code-execution builder should emit a canonical trusted challenge spec",
+);
 
 const opaqueSample = trustedChallengeSpecSchema.safeParse({
   ...sample,

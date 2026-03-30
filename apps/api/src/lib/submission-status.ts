@@ -114,10 +114,138 @@ function sanitizeScoreJobError(error: string | null) {
   return error.length > 300 ? `${error.slice(0, 297)}...` : error;
 }
 
-function resolveSubmissionStatusDetail(input: {
+function resolveSubmissionLimitReasonCode(error: string | null) {
+  if (!error) {
+    return null;
+  }
+  if (/challenge reached max submissions/i.test(error)) {
+    return "challenge_submission_limit_reached";
+  }
+  if (/solver reached max submissions per challenge/i.test(error)) {
+    return "solver_submission_limit_reached";
+  }
+  return null;
+}
+
+function resolveSubmissionStatusReason(input: {
+  submission: SubmissionRow | null;
+  intent: SubmissionIntentRow | null;
   scoreJob: ScoreJobRow | null;
+  unmatchedSubmission: UnmatchedSubmissionRow | null;
 }) {
+  if (!input.submission) {
+    if (input.unmatchedSubmission) {
+      return {
+        code: "unmatched_onchain_submission",
+        origin: "intent_tracking" as const,
+      };
+    }
+    if (input.intent) {
+      return {
+        code: "intent_pending_registration",
+        origin: "intent_tracking" as const,
+      };
+    }
+    return {
+      code: null,
+      origin: null,
+    };
+  }
+
+  const scoreJobError = input.scoreJob?.last_error ?? null;
+  if (scoreJobError === "challenge_scoring_not_started") {
+    return {
+      code: "challenge_scoring_not_started",
+      origin: "chain" as const,
+    };
+  }
+  if (scoreJobError === "challenge_not_in_scoring") {
+    return {
+      code: "challenge_not_in_scoring",
+      origin: "chain" as const,
+    };
+  }
+
+  if (input.scoreJob?.status === "skipped") {
+    const limitCode = resolveSubmissionLimitReasonCode(scoreJobError);
+    if (limitCode) {
+      return {
+        code: limitCode,
+        origin: "worker" as const,
+      };
+    }
+    if (scoreJobError === "submission_cid_missing") {
+      return {
+        code: "submission_cid_missing",
+        origin: "worker" as const,
+      };
+    }
+    if (
+      typeof scoreJobError === "string" &&
+      scoreJobError.startsWith("invalid_submission:")
+    ) {
+      return {
+        code: "invalid_submission",
+        origin: "worker" as const,
+      };
+    }
+    return {
+      code: "score_job_skipped",
+      origin: "worker" as const,
+    };
+  }
+
+  if (input.scoreJob?.status === "failed") {
+    const isInfra =
+      typeof scoreJobError === "string" &&
+      /timeout|network|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|\b429\b|\b408\b|\b5\d\d\b/i.test(
+        scoreJobError,
+      );
+    return {
+      code: isInfra ? "score_job_failed_infra" : "score_job_failed",
+      origin: isInfra ? ("infra" as const) : ("worker" as const),
+    };
+  }
+
+  return {
+    code: null,
+    origin: null,
+  };
+}
+
+function resolveSubmissionStatusDetail(input: {
+  submission: SubmissionRow | null;
+  intent: SubmissionIntentRow | null;
+  scoreJob: ScoreJobRow | null;
+  unmatchedSubmission: UnmatchedSubmissionRow | null;
+}) {
+  if (!input.submission) {
+    if (input.unmatchedSubmission) {
+      return "On-chain submission observed, but the matching submission intent has not been projected yet.";
+    }
+    if (input.intent) {
+      return "Submission intent recorded. Waiting for the on-chain submission to be indexed.";
+    }
+    return null;
+  }
+
   if (input.scoreJob?.status !== "queued") {
+    if (input.scoreJob?.status === "skipped") {
+      const scoreJobError = sanitizeScoreJobError(input.scoreJob.last_error);
+      if (!scoreJobError) {
+        return "Scoring stopped for this submission.";
+      }
+      if (scoreJobError.startsWith("invalid_submission:")) {
+        return `Scorer rejected the submission as invalid. Details: ${scoreJobError.replace(/^invalid_submission:\s*/i, "")}`;
+      }
+      return scoreJobError;
+    }
+    if (input.scoreJob?.status === "failed") {
+      const scoreJobError = sanitizeScoreJobError(input.scoreJob.last_error);
+      return scoreJobError
+        ? `Scoring failed after retries. Details: ${scoreJobError}`
+        : "Scoring failed after retries.";
+    }
     return null;
   }
 
@@ -194,8 +322,17 @@ export function buildSubmissionStatusPayload(input: {
     unmatchedSubmission: input.unmatchedSubmission,
   });
   const lastError = sanitizeScoreJobError(input.scoreJob?.last_error ?? null);
-  const statusDetail = resolveSubmissionStatusDetail({
+  const reason = resolveSubmissionStatusReason({
+    submission: input.submission,
+    intent: input.intent,
     scoreJob: input.scoreJob,
+    unmatchedSubmission: input.unmatchedSubmission,
+  });
+  const statusDetail = resolveSubmissionStatusDetail({
+    submission: input.submission,
+    intent: input.intent,
+    scoreJob: input.scoreJob,
+    unmatchedSubmission: input.unmatchedSubmission,
   });
 
   let scoringStatus: "pending" | "complete" | "scored_awaiting_proof";
@@ -230,6 +367,8 @@ export function buildSubmissionStatusPayload(input: {
     phase,
     lastError,
     lastErrorPhase: lastError ? phase : null,
+    reasonCode: reason.code,
+    reasonOrigin: reason.origin,
     submission: input.submission
       ? {
           id: input.submission.id,

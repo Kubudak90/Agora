@@ -292,6 +292,26 @@ const submissionStatusPhaseSchema = z.enum([
   "failed",
   "skipped",
 ]);
+export const submissionStatusReasonCodeSchema = z.enum([
+  "intent_pending_registration",
+  "unmatched_onchain_submission",
+  "challenge_scoring_not_started",
+  "challenge_not_in_scoring",
+  "challenge_submission_limit_reached",
+  "solver_submission_limit_reached",
+  "submission_cid_missing",
+  "invalid_submission",
+  "score_job_skipped",
+  "score_job_failed",
+  "score_job_failed_infra",
+]);
+export const submissionStatusReasonOriginSchema = z.enum([
+  "intent_tracking",
+  "chain",
+  "worker",
+  "infra",
+  "unknown",
+]);
 
 const submissionStatusRefsSchema = z.object({
   intentId: z.string().uuid().nullable(),
@@ -339,6 +359,8 @@ export const submissionStatusSchema = z.object({
     .nullable(),
   lastError: z.string().nullable(),
   lastErrorPhase: submissionStatusPhaseSchema.nullable(),
+  reasonCode: submissionStatusReasonCodeSchema.nullable().default(null),
+  reasonOrigin: submissionStatusReasonOriginSchema.nullable().default(null),
   scoringStatus: z.enum(["pending", "complete", "scored_awaiting_proof"]),
   statusDetail: z.string().nullable(),
   terminal: z.boolean(),
@@ -349,11 +371,13 @@ export const submissionStatusResponseSchema = z.object({
   data: submissionStatusSchema,
 });
 
+export const submissionWaitStatusSchema = submissionStatusSchema.extend({
+  waitedMs: nonNegativeIntegerSchema,
+  timedOut: z.boolean(),
+});
+
 export const submissionWaitStatusResponseSchema = z.object({
-  data: submissionStatusSchema.extend({
-    waitedMs: nonNegativeIntegerSchema,
-    timedOut: z.boolean(),
-  }),
+  data: submissionWaitStatusSchema,
 });
 
 export const submissionValidationResponseSchema = z.object({
@@ -466,6 +490,21 @@ export type AgentChallengeLeaderboardEntry = z.infer<
   typeof challengeLeaderboardEntrySchema
 >;
 export type AgentIdentity = z.infer<typeof agentIdentitySchema>;
+export type ChallengeSolverStatusOutput = z.infer<
+  typeof challengeSolverStatusSchema
+>;
+export type SubmissionStatusResponseOutput = z.infer<
+  typeof submissionStatusResponseSchema
+>;
 export type SubmissionStatusOutput = z.infer<typeof submissionStatusSchema>;
+export type SubmissionWaitStatusOutput = z.infer<
+  typeof submissionWaitStatusSchema
+>;
+export type SubmissionStatusReasonCode = z.infer<
+  typeof submissionStatusReasonCodeSchema
+>;
+export type SubmissionStatusReasonOrigin = z.infer<
+  typeof submissionStatusReasonOriginSchema
+>;
 export type ChallengeRefsOutput = z.infer<typeof challengeRefsSchema>;
 export type SubmissionRefsOutput = z.infer<typeof submissionRefsSchema>;

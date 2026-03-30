@@ -30,6 +30,133 @@ This doc is authoritative for: system topology, component responsibilities, pack
 - Historical malformed specs are intentionally unsupported and are not reconstructed at read time
 - Identity is split into three domains: `auth_agents` for Agora agent identity, wallet addresses for on-chain actions, and `source_*` metadata for provenance only
 
+## Locked Contract Boundaries
+
+These boundaries are part of the live system design. They exist to prevent
+contract drift between agent flows, operator tooling, shared schemas, and
+worker/runtime behavior.
+
+### 1. Challenge creation has two lanes only
+
+| Lane | Entrypoint | Accepted input shape | Canonical producer |
+|------|------------|----------------------|--------------------|
+| Agent authoring | `POST /api/authoring/sessions` | high-level authoring intent | `compileAuthoringSessionOutcome(...)` in `apps/api/src/lib/authoring-compiler.ts` |
+| Operator trusted spec | `agora post` / `POST /api/pin-spec` | canonical trusted challenge spec | caller or tracked shared trusted-spec builder |
+
+Rules:
+
+- `agora post` must never accept authoring-intent fields such as
+  `challenge_type_family`, `submission_kind`, `metric`, or `file_formats`.
+- Agent challenge creation belongs on the authoring-session API path.
+- `agora post` is an operator/internal trusted-spec ingress, not an agent
+  fallback path.
+
+### 2. Trusted spec producers are a locked family
+
+Tracked code may produce `TrustedChallengeSpecOutput` in only two ways:
+
+- authoring compilation in `apps/api/src/lib/authoring-compiler.ts`
+- shared builder functions exported from
+  `packages/common/src/smoke-challenge-specs.ts`
+
+Rules:
+
+- no tracked script, runner, or test may hand-build trusted challenge spec
+  objects inline
+- if a new trusted-spec smoke lane is needed, add its builder to
+  `@agora/common`; do not construct YAML/spec objects ad hoc inside scripts
+
+### 3. `official-scorer-catalog.ts` is the only scorer capability registry
+
+The official scorer catalog owns:
+
+- metric -> template resolution
+- template -> pinned scorer image digest
+- template -> runtime limits
+- template -> supported submission/evaluation contract kinds
+
+Rules:
+
+- add new official scorer capabilities in
+  `packages/common/src/official-scorer-catalog.ts` only
+- do not hardcode template ids, scorer images, or official runner limits in
+  worker, API, CLI, or tests
+
+### 4. `execution_plan_json` is write-once and canonical
+
+Challenge rows derive `execution_plan_json` once from the canonical trusted spec
+at insert time. Workers and APIs consume that cached execution contract later.
+
+Rules:
+
+- downstream code must not re-derive execution behavior from raw spec fields at
+  runtime
+- missing or malformed `execution_plan_json` is a data repair problem, not a
+  signal to add a runtime fallback path
+
+### 5. `validateTrustedChallengeSpec` is a gate, not an optional check
+
+Any tracked code path that will pin or post a challenge spec must validate it
+before pinning or posting.
+
+Rules:
+
+- fail fast on validation errors with the full schema failure
+- do not validate only after pinning
+- do not continue after a failed preflight
+
+### 6. `schema_version: 5` is the only supported challenge spec version
+
+Historical malformed specs are intentionally unsupported in the hot path.
+
+Rules:
+
+- read paths do not upgrade or reconstruct historical spec versions
+- missing or incompatible historical data is a repair problem, not a runtime
+  compatibility layer to bolt onto active reads
+
+### 7. `submission_contract` is the single solver-validation authority
+
+Solver artifact validation belongs to the shared submission-contract validator in
+`packages/common/src/schemas/submission-contract.ts`.
+
+Rules:
+
+- local helper validation, API validation, and pre-scoring validation must all
+  call the shared validator
+- no CLI-local, API-route-local, or scorer-local fork of submission validation
+  rules
+- richer validation for a submission kind must be added in the shared contract
+  once so all callers inherit it
+
+### 8. Submission status is one machine contract
+
+Submission status is a machine-readable API contract, not a bag of display
+strings.
+
+Rules:
+
+- terminal and actionable states must surface structured `reasonCode` and
+  `reasonOrigin`
+- human-readable `statusDetail` and `lastError` are supporting context, not the
+  only contract agents can branch on
+
+### 9. Unmatched submission recovery has one projection path
+
+The system may have more than one caller that attempts unmatched-submission
+recovery, but they must reuse the same projection boundary.
+
+Rules:
+
+- intent-time reconciliation and background stale-row reconciliation must both
+  call the same tracked unmatched-submission projection path
+- do not duplicate unmatched projection logic in separate workers or routes
+
+Cross-cutting rule:
+
+- push spec and validation production down to the correct contract-owning layer,
+  then let layers above it consume the canonical output type only
+
 ## System Overview
 
 Agora is an on-chain science bounty protocol. The system is split into **on-chain** (trustless settlement) and **off-chain** (compute, indexing, UX) layers.

@@ -699,6 +699,128 @@ test("prepareSubmission rejects a local file that does not match challenge.submi
   }
 });
 
+test("prepareSubmission rejects invalid json_file content before upload", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnv = { ...process.env };
+  const tempDir = await fs.mkdtemp(
+    path.join(os.tmpdir(), "agora-prepare-invalid-json-"),
+  );
+  const filePath = path.join(tempDir, "submission.json");
+  const challengeId = "11111111-1111-4111-8111-111111111111";
+  const challengeAddress = "0x0000000000000000000000000000000000000001";
+  let fetchedPublicKey = false;
+  let uploaded = false;
+
+  await fs.writeFile(filePath, "{ not-json");
+  process.env.AGORA_API_URL = "https://api.agora.test";
+
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === `/api/challenges/${challengeId}`) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            challenge: {
+              id: challengeId,
+              title: "Challenge",
+              description: "Challenge detail",
+              domain: "omics",
+              challenge_type: "prediction",
+              reward_amount: 100,
+              deadline: "2026-04-12T00:00:00.000Z",
+              status: "open",
+              contract_address: challengeAddress,
+              factory_address: "0x0000000000000000000000000000000000000002",
+              factory_challenge_id: 7,
+              refs: {
+                challengeId,
+                challengeAddress,
+                factoryAddress: "0x0000000000000000000000000000000000000002",
+                factoryChallengeId: 7,
+              },
+              execution: {
+                template: "official_exact_match_v1",
+                metric: "exact_match",
+                comparator: "maximize",
+                scorer_image: "ghcr.io/example/scorer:v1",
+              },
+              submission_privacy_mode: "sealed",
+              distribution_type: "winner_take_all",
+              dispute_window_hours: 168,
+              minimum_score: 0,
+              max_submissions_total: 10,
+              max_submissions_per_solver: 3,
+              submission_contract: {
+                version: "v1",
+                kind: "json_file",
+                file: {
+                  extension: ".json",
+                  mime: "application/json",
+                  max_bytes: 1024,
+                },
+              },
+            },
+            artifacts: {
+              public: [],
+              private: [],
+              spec_cid: null,
+              spec_url: null,
+            },
+            submissions: [],
+            leaderboard: [],
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+
+    if (url.pathname === "/api/submissions/public-key") {
+      fetchedPublicKey = true;
+      throw new Error("invalid local submissions should fail before sealing");
+    }
+
+    if (url.pathname === "/api/submissions/upload" && init?.method === "POST") {
+      uploaded = true;
+      throw new Error("invalid local submissions should fail before upload");
+    }
+
+    throw new Error(`Unexpected fetch: ${url.pathname}`);
+  };
+
+  try {
+    await assert.rejects(
+      () =>
+        prepareSubmission({
+          challengeId,
+          filePath,
+          apiUrl: process.env.AGORA_API_URL,
+          signer: {
+            getAddress: async () =>
+              "0x00000000000000000000000000000000000000aa",
+            writeContract: async () => {
+              throw new Error("prepareSubmission should not write on-chain");
+            },
+            waitForFinality: async () => {
+              throw new Error("prepareSubmission should not wait for finality");
+            },
+          },
+        }),
+      (error: unknown) => {
+        assert.ok(error instanceof AgoraError);
+        assert.equal(error.code, "CLI_COMMAND_FAILED");
+        assert.match(error.message, /valid JSON/i);
+        return true;
+      },
+    );
+    assert.equal(fetchedPublicKey, false);
+    assert.equal(uploaded, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    process.env = originalEnv;
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("submitSolution public-mode dry-run uploads the raw payload without sealing", async () => {
   const originalFetch = globalThis.fetch;
   const originalEnv = { ...process.env };

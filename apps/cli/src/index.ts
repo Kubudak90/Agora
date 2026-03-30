@@ -29,9 +29,35 @@ async function main() {
   const program = new Command();
   program
     .name("agora")
-    .description("Agora CLI")
+    .description(
+      "Agora CLI\n\nAgent lane: discovery, submit, status, claim.\nOperator lane: post, repair, reindex, scoring, and trusted-runtime workflows.",
+    )
     .version(pkg.version)
     .showHelpAfterError();
+
+  const agentCommands = new Set([
+    "claim",
+    "get",
+    "list",
+    "prepare-submission",
+    "status",
+    "submission-status",
+    "submit",
+    "verify-public",
+  ]);
+  const operatorCommands = new Set([
+    "clean-failed-jobs",
+    "finalize",
+    "oracle-score",
+    "post",
+    "reindex",
+    "repair-challenge",
+    "retry-failed-jobs",
+    "score-local",
+    "session-timeline",
+    "validate",
+    "verify",
+  ]);
 
   const commandBuilders: Array<() => Command> = [
     buildConfigCommand,
@@ -58,7 +84,13 @@ async function main() {
   ];
 
   for (const buildCommand of commandBuilders) {
-    program.addCommand(buildCommand());
+    const command = buildCommand();
+    if (agentCommands.has(command.name())) {
+      command.description(`[agent] ${command.description()}`);
+    } else if (operatorCommands.has(command.name())) {
+      command.description(`[operator] ${command.description()}`);
+    }
+    program.addCommand(command);
   }
 
   await program.parseAsync(process.argv);

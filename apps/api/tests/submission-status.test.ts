@@ -38,6 +38,12 @@ test("buildSubmissionStatusPayload returns onchain_seen when an unmatched on-cha
   assert.equal(payload.refs.intentId, "22222222-2222-4222-8222-222222222222");
   assert.equal(payload.refs.onChainSubmissionId, 3);
   assert.equal(payload.submission, null);
+  assert.equal(payload.reasonCode, "unmatched_onchain_submission");
+  assert.equal(payload.reasonOrigin, "intent_tracking");
+  assert.equal(
+    payload.statusDetail,
+    "On-chain submission observed, but the matching submission intent has not been projected yet.",
+  );
   assert.equal(payload.terminal, false);
 });
 
@@ -63,7 +69,12 @@ test("buildSubmissionStatusPayload returns intent_created when no tracked on-cha
   assert.equal(payload.phase, "intent_created");
   assert.equal(payload.refs.onChainSubmissionId, null);
   assert.equal(payload.submission, null);
-  assert.equal(payload.statusDetail, null);
+  assert.equal(payload.reasonCode, "intent_pending_registration");
+  assert.equal(payload.reasonOrigin, "intent_tracking");
+  assert.equal(
+    payload.statusDetail,
+    "Submission intent recorded. Waiting for the on-chain submission to be indexed.",
+  );
 });
 
 test("buildSubmissionStatusPayload surfaces blocked scoring detail from the queued job reason", () => {
@@ -96,6 +107,8 @@ test("buildSubmissionStatusPayload surfaces blocked scoring detail from the queu
   });
 
   assert.equal(payload.phase, "scoring_queued");
+  assert.equal(payload.reasonCode, "challenge_scoring_not_started");
+  assert.equal(payload.reasonOrigin, "chain");
   assert.equal(
     payload.statusDetail,
     "Deadline passed, but scoring has not started on-chain yet.",
@@ -135,6 +148,81 @@ test("buildSubmissionStatusPayload keeps open-challenge queue detail generic", (
     payload.statusDetail,
     "Challenge is not in scoring yet. Official scoring starts after the deadline and persisted startScoring().",
   );
+  assert.equal(payload.reasonCode, "challenge_not_in_scoring");
+  assert.equal(payload.reasonOrigin, "chain");
+});
+
+test("buildSubmissionStatusPayload emits machine-readable invalid submission reasons", () => {
+  const payload = buildSubmissionStatusPayload({
+    submission: {
+      id: "22222222-2222-4222-8222-222222222222",
+      challenge_id: "11111111-1111-4111-8111-111111111111",
+      on_chain_sub_id: 9,
+      solver_address: "0x0000000000000000000000000000000000000002",
+      scored: false,
+      score: null,
+      submitted_at: "2026-03-25T00:00:00.000Z",
+      scored_at: null,
+    } as never,
+    challenge: {
+      id: "11111111-1111-4111-8111-111111111111",
+      contract_address: "0x0000000000000000000000000000000000000001",
+    } as never,
+    intent: null,
+    proofBundle: null,
+    scoreJob: {
+      status: "skipped",
+      attempts: 1,
+      max_attempts: 3,
+      last_error:
+        "invalid_submission: opaque sample did not match expected artifact",
+      next_attempt_at: null,
+      locked_at: null,
+    } as never,
+    unmatchedSubmission: null,
+  });
+
+  assert.equal(payload.phase, "skipped");
+  assert.equal(payload.reasonCode, "invalid_submission");
+  assert.equal(payload.reasonOrigin, "worker");
+  assert.match(
+    payload.statusDetail ?? "",
+    /Scorer rejected the submission as invalid/i,
+  );
+});
+
+test("buildSubmissionStatusPayload distinguishes infra score-job failures", () => {
+  const payload = buildSubmissionStatusPayload({
+    submission: {
+      id: "22222222-2222-4222-8222-222222222222",
+      challenge_id: "11111111-1111-4111-8111-111111111111",
+      on_chain_sub_id: 10,
+      solver_address: "0x0000000000000000000000000000000000000002",
+      scored: false,
+      score: null,
+      submitted_at: "2026-03-25T00:00:00.000Z",
+      scored_at: null,
+    } as never,
+    challenge: {
+      id: "11111111-1111-4111-8111-111111111111",
+      contract_address: "0x0000000000000000000000000000000000000001",
+    } as never,
+    intent: null,
+    proofBundle: null,
+    scoreJob: {
+      status: "failed",
+      attempts: 5,
+      max_attempts: 5,
+      last_error: "ETIMEDOUT while contacting scorer backend",
+      next_attempt_at: null,
+      locked_at: null,
+    } as never,
+    unmatchedSubmission: null,
+  });
+
+  assert.equal(payload.phase, "failed");
+  assert.equal(payload.reasonCode, "score_job_failed_infra");
+  assert.equal(payload.reasonOrigin, "infra");
 });
 
 test("submission status boundary schema rejects invalid submission ids", () => {

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CHALLENGE_STATUS } from "@agora/common";
-import { listChallengesForIndexing } from "../queries/challenges.js";
+import { AgoraError, CHALLENGE_STATUS } from "@agora/common";
+import {
+  getChallengeByContractAddress,
+  getChallengeById,
+  listChallengesForIndexing,
+} from "../queries/challenges.js";
 
 type ChallengeRow = {
   id: string;
@@ -35,7 +39,11 @@ function createFakeDb(input: {
               eq(column: string, value: string) {
                 assert.equal(column, "status");
                 return {
-                  not(nestedColumn: string, operator: string, filterValue: null) {
+                  not(
+                    nestedColumn: string,
+                    operator: string,
+                    filterValue: null,
+                  ) {
                     assert.equal(nestedColumn, "winning_on_chain_sub_id");
                     assert.equal(operator, "is");
                     assert.equal(filterValue, null);
@@ -143,7 +151,10 @@ test("listChallengesForIndexing returns active rows plus finalized rows needing 
       challenges: rows,
       payoutRows: [
         { challenge_id: "finalized-claimable", claimed_at: null },
-        { challenge_id: "finalized-complete", claimed_at: "2026-03-14T00:00:00.000Z" },
+        {
+          challenge_id: "finalized-complete",
+          claimed_at: "2026-03-14T00:00:00.000Z",
+        },
       ],
     }) as never,
   );
@@ -155,4 +166,84 @@ test("listChallengesForIndexing returns active rows plus finalized rows needing 
     "open-1",
     "scoring-1",
   ]);
+});
+
+test("getChallengeById throws CHALLENGE_NOT_FOUND when no row exists", async () => {
+  const db = {
+    from(table: string) {
+      assert.equal(table, "challenges");
+      return {
+        select(selection: string) {
+          assert.equal(
+            selection,
+            "*, created_by_agent:auth_agents(telegram_bot_id,agent_name)",
+          );
+          return {
+            eq(field: string, value: unknown) {
+              assert.equal(field, "id");
+              assert.equal(value, "11111111-1111-4111-8111-111111111111");
+              return this;
+            },
+            async maybeSingle() {
+              return { data: null, error: null };
+            },
+          };
+        },
+      };
+    },
+  } as never;
+
+  await assert.rejects(
+    getChallengeById(db, "11111111-1111-4111-8111-111111111111"),
+    (error: unknown) => {
+      assert.ok(error instanceof AgoraError);
+      assert.equal(error.code, "CHALLENGE_NOT_FOUND");
+      assert.equal(error.status, 404);
+      assert.equal(error.nextAction, "Check the challenge ID and retry.");
+      return true;
+    },
+  );
+});
+
+test("getChallengeByContractAddress throws CHALLENGE_NOT_FOUND when no row exists", async () => {
+  const db = {
+    from(table: string) {
+      assert.equal(table, "challenges");
+      return {
+        select(selection: string) {
+          assert.equal(
+            selection,
+            "*, created_by_agent:auth_agents(telegram_bot_id,agent_name)",
+          );
+          return {
+            eq(field: string, value: unknown) {
+              assert.equal(field, "contract_address");
+              assert.equal(value, "0x00000000000000000000000000000000000000aa");
+              return this;
+            },
+            async maybeSingle() {
+              return { data: null, error: null };
+            },
+          };
+        },
+      };
+    },
+  } as never;
+
+  await assert.rejects(
+    getChallengeByContractAddress(
+      db,
+      "0x00000000000000000000000000000000000000Aa",
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof AgoraError);
+      assert.equal(error.code, "CHALLENGE_NOT_FOUND");
+      assert.equal(error.status, 404);
+      assert.equal(
+        error.nextAction,
+        "Check the challenge contract address and retry.",
+      );
+      return true;
+    },
+  );
 });

@@ -502,19 +502,7 @@ router.get("/:id/claimable", async (c) => {
   const address = c.req.query("address");
 
   const db = createSupabaseClient(false);
-  const { data: challenge } = await db
-    .from("challenges")
-    .select("contract_address")
-    .eq("id", challengeId)
-    .single();
-
-  if (!challenge) {
-    return jsonError(c, {
-      status: 404,
-      code: "CHALLENGE_NOT_FOUND",
-      message: "Challenge not found",
-    });
-  }
+  const challenge = await getChallengeById(db, challengeId);
 
   const contractAddress = challenge.contract_address as `0x${string}`;
   let claimableState: ChallengeClaimableState;

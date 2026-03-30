@@ -56,4 +56,21 @@ const jsonContract = createJsonFileSubmissionContract();
 assert.equal(describeSubmissionArtifact(jsonContract), "JSON file");
 assert.deepEqual(deriveExpectedColumns(jsonContract), []);
 
+const validJson = validateSubmissionTextAgainstContract(
+  JSON.stringify({ prediction: 0.5 }),
+  jsonContract,
+);
+assert.equal(validJson.valid, true);
+
+const invalidJson = validateSubmissionTextAgainstContract("{ nope", jsonContract);
+assert.equal(invalidJson.valid, false);
+assert.match(invalidJson.message ?? "", /valid JSON/i);
+
+const invalidJsonBytes = validateSubmissionBytesAgainstContract(
+  new Uint8Array([0xff, 0xfe, 0xfd]),
+  jsonContract,
+);
+assert.equal(invalidJsonBytes.valid, false);
+assert.match(invalidJsonBytes.message ?? "", /UTF-8 JSON/i);
+
 console.log("submission contract tests passed");

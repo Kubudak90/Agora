@@ -12,6 +12,8 @@ coverage/
 .claude/worktrees/
 .agora-runtime-version
 artifacts/runtime/
+artifacts/smoke/
+artifacts/stress/
 packages/common/release-metadata.json
 
 # Foundry

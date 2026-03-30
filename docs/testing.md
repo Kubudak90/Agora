@@ -138,6 +138,30 @@ node --import tsx --test tests/authoring-sessions-route.test.ts tests/authoring-
 
 ---
 
+## Runner Lane Rules
+
+Tracked runners and smoke harnesses must declare which contract lane they use.
+
+| Lane | Allowed input shape | Allowed producer path | Disallowed mix |
+|------|---------------------|-----------------------|----------------|
+| Agent authoring | authoring intent/session payloads | `/api/authoring/*` -> `compileAuthoringSessionOutcome(...)` | feeding authoring-intent fields into `agora post` |
+| Operator trusted spec | canonical trusted spec only | shared builders in `packages/common/src/smoke-challenge-specs.ts` -> `validateTrustedChallengeSpec(...)` -> `agora post` or `/api/pin-spec` | inline YAML/spec construction in tracked scripts |
+
+Rules:
+
+- tracked runners must not inline `schema_version: 5` trusted specs or YAML
+- tracked runners that create challenges through the trusted-spec lane must use
+  shared builders in `@agora/common`
+- tracked runners that create challenges through the authoring lane must stay on
+  the authoring-session API path end to end
+- `validateTrustedChallengeSpec(...)` is a required preflight before pinning or
+  posting on the trusted-spec lane
+- if a runner will be used as repair evidence, it must persist the boundary
+  artifacts needed for debugging: input payload, validation result, generated
+  trusted spec if applicable, and command/request failure output
+
+---
+
 ## Verification Scripts
 
 ### `pnpm schema:verify`
@@ -288,7 +312,6 @@ AGORA_PINATA_JWT
 AGORA_PRIVATE_KEY
 
 # Optional overrides
-AGORA_E2E_SCORER_IMAGE="ghcr.io/andymolecule/gems-match-scorer:v1"
 AGORA_E2E_DEADLINE_MINUTES="10"
 AGORA_E2E_DISPUTE_WINDOW_HOURS="0"      # current testnet default
 

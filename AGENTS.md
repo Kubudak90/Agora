@@ -14,8 +14,10 @@ These apply to every line of code and every design decision:
 - **No scope creep** — Every change must trace to a concrete requirement. If it doesn't solve a stated problem, don't build it.
 - **No over-engineering** — Prefer flat functions over deep class hierarchies. Prefer explicit code over clever abstractions.
 - **Respect architectural continuity** — Before proposing structural changes, inspect the current code, authoritative docs, and relevant git/spec history for that area. Extend the chosen direction unless there is clear evidence it is broken. Do not reintroduce retired concepts, renamed workflows, or duplicate parallel surfaces. Propose large refactors only when the current design is clearly unsustainable or materially misdirected, and explain why the existing direction should be changed.
+- **Code first for debugging and design judgment** — For debugging, root-cause analysis, and implementation judgment, treat the current codebase and recent relevant commits as primary. Use docs as secondary context to understand intent or detect drift, not as the primary source of truth when evaluating actual current behavior.
 - **Fail fast, fail loud** — Validate inputs at the boundary (Zod). Throw clear errors with suggested next actions.
 - **Fix root causes, not symptoms** — Don't ship short-term patch fixes when a bug points to a deeper design or contract problem. Trace failures to the real source, fix them at the boundary or source of truth, and call out when the right answer is a structural refactor.
+- **Lock boundary owners explicitly** — One lane, one accepted input shape, one canonical producer, one validation gate, one persisted runtime contract. Do not let two layers own the same contract decision.
 - **Composition over inheritance** — Small, focused modules composed together. No god objects.
 - **Single responsibility** — Each file, function, and package does one thing well.
 
@@ -160,8 +162,9 @@ See @.env.example for the full documented list.
 ## When You're Stuck
 
 1. Re-read this file
-2. Check the relevant doc (architecture, spec, design system)
-3. Run `pnpm turbo build` — the error is often in an upstream package
-4. For chain issues: check Anvil is running and contracts are deployed
-5. For IPFS issues: check `AGORA_PINATA_JWT` is set
-6. For DB issues: check Supabase connection
+2. Check the current code path and recent relevant commits for the failing area
+3. Use the relevant doc (architecture, spec, design system) as secondary context or to spot drift
+4. Run `pnpm turbo build` — the error is often in an upstream package
+5. For chain issues: check Anvil is running and contracts are deployed
+6. For IPFS issues: check `AGORA_PINATA_JWT` is set
+7. For DB issues: check Supabase connection

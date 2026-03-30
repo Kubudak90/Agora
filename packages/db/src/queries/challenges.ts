@@ -1,4 +1,5 @@
 import {
+  AgoraError,
   CHALLENGE_STATUS,
   type ChallengeArtifact,
   type ChallengeExecutionPlanCacheRow,
@@ -136,18 +137,45 @@ export async function upsertChallenge(
 }
 
 export async function getChallengeById(db: AgoraDbClient, id: string) {
-  const { data, error } = await db
-    .from("challenges")
-    .select("*, created_by_agent:auth_agents(telegram_bot_id,agent_name)")
-    .eq("id", id)
-    .single();
-  if (error) {
-    throw new Error(`Failed to fetch challenge: ${error.message}`);
+  const data = await findChallengeById(db, id);
+  if (!data) {
+    throw new AgoraError("Challenge not found.", {
+      code: "CHALLENGE_NOT_FOUND",
+      status: 404,
+      nextAction: "Check the challenge ID and retry.",
+    });
   }
   return data;
 }
 
+export async function findChallengeById(db: AgoraDbClient, id: string) {
+  const { data, error } = await db
+    .from("challenges")
+    .select("*, created_by_agent:auth_agents(telegram_bot_id,agent_name)")
+    .eq("id", id)
+    .maybeSingle();
+  if (error && error.code !== "PGRST116") {
+    throw new Error(`Failed to fetch challenge: ${error.message}`);
+  }
+  return data ?? null;
+}
+
 export async function getChallengeByContractAddress(
+  db: AgoraDbClient,
+  contractAddress: string,
+) {
+  const data = await findChallengeByContractAddress(db, contractAddress);
+  if (!data) {
+    throw new AgoraError("Challenge not found.", {
+      code: "CHALLENGE_NOT_FOUND",
+      status: 404,
+      nextAction: "Check the challenge contract address and retry.",
+    });
+  }
+  return data;
+}
+
+export async function findChallengeByContractAddress(
   db: AgoraDbClient,
   contractAddress: string,
 ) {
@@ -155,13 +183,13 @@ export async function getChallengeByContractAddress(
     .from("challenges")
     .select("*, created_by_agent:auth_agents(telegram_bot_id,agent_name)")
     .eq("contract_address", contractAddress.toLowerCase())
-    .single();
-  if (error) {
+    .maybeSingle();
+  if (error && error.code !== "PGRST116") {
     throw new Error(
       `Failed to fetch challenge by contract address: ${error.message}`,
     );
   }
-  return data;
+  return data ?? null;
 }
 
 export async function getChallengeByTxHash(db: AgoraDbClient, txHash: string) {

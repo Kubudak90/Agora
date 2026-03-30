@@ -238,6 +238,19 @@ export function validateSubmissionTextAgainstContract(
     return { valid: true };
   }
 
+  if (submissionContract.kind === "json_file") {
+    try {
+      JSON.parse(content);
+      return { valid: true };
+    } catch {
+      return {
+        valid: false,
+        message:
+          "Submission is not valid JSON. Next step: upload a syntactically valid .json file and retry.",
+      };
+    }
+  }
+
   if (submissionContract.kind !== "csv_table") {
     return { valid: true };
   }
@@ -286,7 +299,20 @@ export function validateSubmissionBytesAgainstContract(
   submissionContract?: SubmissionContractOutput | null,
 ): SubmissionContractValidationResult {
   if (!submissionContract || submissionContract.kind !== "csv_table") {
-    return { valid: true };
+    if (!submissionContract || submissionContract.kind === "opaque_file") {
+      return { valid: true };
+    }
+
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      return validateSubmissionTextAgainstContract(text, submissionContract);
+    } catch {
+      return {
+        valid: false,
+        message:
+          "Submission is not valid UTF-8 JSON text. Next step: upload a UTF-8 encoded .json file and retry.",
+      };
+    }
   }
 
   let text: string;

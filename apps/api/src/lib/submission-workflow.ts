@@ -40,6 +40,7 @@ import {
   getSubmissionByIntentId,
   getSubmissionIntentById,
   listUnmatchedSubmissionsByMatch,
+  listUnmatchedSubmissionsOlderThan,
 } from "@agora/db";
 import { unpinCid } from "@agora/ipfs";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -59,6 +60,8 @@ import {
 
 const SUBMISSION_INTENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const SUBMISSION_DEADLINE_SAFETY_WINDOW_MS = 45 * 1000;
+const STALE_UNMATCHED_SUBMISSION_RECONCILE_MIN_AGE_MS = 60_000;
+const STALE_UNMATCHED_SUBMISSION_RECONCILE_BATCH_LIMIT = 100;
 
 type ChallengeRow = Awaited<ReturnType<typeof getChallengeById>>;
 type SubmissionRow = Awaited<ReturnType<typeof getSubmissionByIntentId>>;
@@ -385,6 +388,129 @@ export async function reconcileTrackedSubmissionsForIntent(
   return {
     attempted: unmatchedRows.length,
     reconciled,
+  };
+}
+
+function buildUnmatchedSubmissionMatchKey(input: {
+  challengeId: string;
+  solverAddress: string;
+  resultHash: string;
+}) {
+  return `${input.challengeId}:${input.solverAddress.toLowerCase()}:${input.resultHash}`;
+}
+
+export async function reconcileStaleUnmatchedSubmissions(
+  input: {
+    db: ReturnType<typeof createSupabaseClient>;
+    logger: AgoraLogger;
+    requestId: string;
+    minAgeMs?: number;
+    limit?: number;
+  },
+  dependencies: {
+    listUnmatchedSubmissionsOlderThanImpl?: typeof listUnmatchedSubmissionsOlderThan;
+    findActiveSubmissionIntentByMatchImpl?: typeof findActiveSubmissionIntentByMatch;
+    getChallengeByIdImpl?: typeof getChallengeById;
+    reconcileTrackedSubmissionsForIntentImpl?: typeof reconcileTrackedSubmissionsForIntent;
+    nowMs?: () => number;
+  } = {},
+) {
+  const listStaleUnmatched =
+    dependencies.listUnmatchedSubmissionsOlderThanImpl ??
+    listUnmatchedSubmissionsOlderThan;
+  const findActiveIntent =
+    dependencies.findActiveSubmissionIntentByMatchImpl ??
+    findActiveSubmissionIntentByMatch;
+  const getChallenge = dependencies.getChallengeByIdImpl ?? getChallengeById;
+  const reconcileTracked =
+    dependencies.reconcileTrackedSubmissionsForIntentImpl ??
+    reconcileTrackedSubmissionsForIntent;
+  const nowMs = dependencies.nowMs ?? Date.now;
+  const staleRows = await listStaleUnmatched(input.db, {
+    olderThanIso: new Date(
+      nowMs() -
+        (input.minAgeMs ?? STALE_UNMATCHED_SUBMISSION_RECONCILE_MIN_AGE_MS),
+    ).toISOString(),
+    limit: input.limit ?? STALE_UNMATCHED_SUBMISSION_RECONCILE_BATCH_LIMIT,
+  });
+
+  const groupedRows = new Map<
+    string,
+    {
+      challengeId: string;
+      solverAddress: string;
+      resultHash: string;
+    }
+  >();
+  for (const row of staleRows) {
+    groupedRows.set(
+      buildUnmatchedSubmissionMatchKey({
+        challengeId: row.challenge_id,
+        solverAddress: row.solver_address,
+        resultHash: row.result_hash,
+      }),
+      {
+        challengeId: row.challenge_id,
+        solverAddress: row.solver_address,
+        resultHash: row.result_hash,
+      },
+    );
+  }
+
+  let matchedIntentGroups = 0;
+  let reconciledSubmissions = 0;
+  let pendingGroups = 0;
+  let failedGroups = 0;
+
+  for (const group of groupedRows.values()) {
+    try {
+      const challenge = await getChallenge(input.db, group.challengeId);
+      const intent = await findActiveIntent(input.db, {
+        challengeId: group.challengeId,
+        solverAddress: group.solverAddress,
+        resultHash: group.resultHash,
+      });
+      if (!intent) {
+        pendingGroups += 1;
+        continue;
+      }
+
+      matchedIntentGroups += 1;
+      const result = await reconcileTracked({
+        db: input.db,
+        challenge,
+        intent,
+        requestId: input.requestId,
+        traceId: intent.trace_id ?? input.requestId,
+        route: "worker.unmatched_reconcile",
+        agentId: intent.submitted_by_agent_id ?? null,
+        clientTelemetry: null,
+        logger: input.logger,
+      });
+      reconciledSubmissions += result.reconciled;
+    } catch (error) {
+      failedGroups += 1;
+      input.logger.warn(
+        {
+          event: "submission.worker.reconcile_stale_unmatched_failed",
+          challengeId: group.challengeId,
+          solverAddress: group.solverAddress,
+          resultHash: group.resultHash,
+          requestId: input.requestId,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "Failed to reconcile stale unmatched submissions",
+      );
+    }
+  }
+
+  return {
+    scannedRows: staleRows.length,
+    attemptedGroups: groupedRows.size,
+    matchedIntentGroups,
+    reconciledSubmissions,
+    pendingGroups,
+    failedGroups,
   };
 }
 

@@ -1,4 +1,9 @@
-import { AGORA_ERROR_CODES, AgoraError } from "@agora/common";
+import {
+  AGORA_ERROR_CODES,
+  AgoraError,
+  type SubmissionStatusOutput,
+  type SubmissionWaitStatusOutput,
+} from "@agora/common";
 import { Command } from "commander";
 import {
   getSubmissionStatusApi,
@@ -17,72 +22,57 @@ import {
   printWarning,
 } from "../lib/output";
 
-type SubmissionStatusPayload = {
-  submission: {
-    id: string;
-    challenge_id: string;
-    on_chain_sub_id: number;
-    solver_address: string;
-    score: string | null;
-    scored: boolean;
-    submitted_at: string;
-    scored_at: string | null;
-  };
-  proofBundle: {
-    reproducible: boolean;
-  } | null;
-  job: {
-    status: string;
-    attempts: number;
-    maxAttempts: number;
-    lastError: string | null;
-    nextAttemptAt: string | null;
-    lockedAt: string | null;
-  } | null;
-  scoringStatus: "pending" | "complete" | "scored_awaiting_proof";
-  statusDetail: string | null;
-  terminal: boolean;
-  recommendedPollSeconds: number;
-  waitedMs?: number;
-  timedOut?: boolean;
-};
+type SubmissionStatusView = SubmissionStatusOutput | SubmissionWaitStatusOutput;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getSubmissionStatusSignature(data: SubmissionStatusPayload) {
+function getSubmissionStatusSignature(data: SubmissionStatusView) {
   return JSON.stringify({
     scoringStatus: data.scoringStatus,
     statusDetail: data.statusDetail,
     terminal: data.terminal,
     jobStatus: data.job?.status ?? null,
     attempts: data.job?.attempts ?? null,
-    score: data.submission.score ?? null,
-    scoredAt: data.submission.scored_at ?? null,
+    score: data.submission?.score ?? null,
+    scoredAt: data.submission?.scored_at ?? null,
     lastError: data.job?.lastError ?? null,
   });
 }
 
-function renderSubmissionStatus(data: SubmissionStatusPayload) {
-  printSuccess(`Submission ${data.submission.id} status`);
+function renderSubmissionStatus(data: SubmissionStatusView) {
+  const submissionId = data.submission?.id ?? data.refs.submissionId;
+  const challengeId = data.submission?.challenge_id ?? data.refs.challengeId;
+  const onChainSubmissionId =
+    data.submission?.on_chain_sub_id ?? data.refs.onChainSubmissionId ?? "";
+  const solverAddress = data.submission?.solver_address ?? "";
+
+  printSuccess(`Submission ${submissionId} status`);
   printTable([
     {
-      challenge_id: data.submission.challenge_id,
-      on_chain_sub_id: data.submission.on_chain_sub_id,
-      solver: data.submission.solver_address,
+      challenge_id: challengeId,
+      on_chain_sub_id: onChainSubmissionId,
+      solver: solverAddress,
+      phase: data.phase,
       scoring_status: data.scoringStatus,
       terminal: data.terminal,
       recommended_poll_seconds: data.recommendedPollSeconds,
-      scored: data.submission.scored,
-      score: data.submission.score ?? "",
-      submitted_at: data.submission.submitted_at,
-      scored_at: data.submission.scored_at ?? "",
+      scored: data.submission?.scored ?? false,
+      score: data.submission?.score ?? "",
+      submitted_at: data.submission?.submitted_at ?? "",
+      scored_at: data.submission?.scored_at ?? "",
     },
   ] as Record<string, unknown>[]);
 
   if (data.statusDetail) {
     printWarning(data.statusDetail);
+  }
+
+  if (!data.submission) {
+    printWarning(
+      "Submission record is not indexed yet. The status payload is showing intent/on-chain tracking only.",
+    );
   }
 
   if (data.job) {
@@ -110,7 +100,7 @@ function renderSubmissionStatus(data: SubmissionStatusPayload) {
 }
 
 function renderWatchUpdate(
-  data: SubmissionStatusPayload,
+  data: SubmissionStatusView,
   format: string,
   lastSignature: string,
 ) {
@@ -151,20 +141,19 @@ async function watchSubmissionStatusWithLongPoll(input: {
       1,
       Math.ceil((input.timeoutMs - (Date.now() - startedAt)) / 1000),
     );
-    let data: SubmissionStatusPayload;
+    let data: SubmissionStatusView;
     try {
       const response = await waitForSubmissionStatusApi(
         input.submissionId,
         Math.min(remainingTimeoutSeconds, 60),
       );
-      data = response.data as SubmissionStatusPayload;
+      data = response.data;
     } catch (error) {
       if (
         error instanceof AgoraError &&
         (error.status === 404 || error.status === 405)
       ) {
-        const fallback = await getSubmissionStatusApi(input.submissionId);
-        data = fallback.data as SubmissionStatusPayload;
+        data = (await getSubmissionStatusApi(input.submissionId)).data;
       } else {
         throw error;
       }
@@ -218,13 +207,7 @@ async function watchSubmissionStatusWithEvents(input: {
       }
 
       if (event.event === "error") {
-        const message =
-          event.data &&
-          typeof event.data === "object" &&
-          "message" in event.data &&
-          typeof event.data.message === "string"
-            ? event.data.message
-            : "Submission event stream failed.";
+        const message = event.data.message;
         throw new AgoraError(message, {
           code: AGORA_ERROR_CODES.apiRequestFailed,
           retriable: true,
@@ -233,7 +216,7 @@ async function watchSubmissionStatusWithEvents(input: {
         });
       }
 
-      const data = event.data as SubmissionStatusPayload;
+      const data = event.data;
       lastSignature = renderWatchUpdate(data, input.format, lastSignature);
       if (data.terminal) {
         if (input.format !== "json") {
@@ -306,8 +289,7 @@ export function buildSubmissionStatusCommand() {
         }
 
         if (!opts.watch) {
-          const response = await getSubmissionStatusApi(submissionId);
-          const data = response.data as SubmissionStatusPayload;
+          const data = (await getSubmissionStatusApi(submissionId)).data;
           if (opts.format === "json") {
             printJson(data);
             return;

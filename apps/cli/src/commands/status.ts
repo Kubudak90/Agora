@@ -1,3 +1,4 @@
+import { cliChallengeStatusOutputSchema } from "@agora/common";
 import { Command } from "commander";
 import { getChallengeApi, getChallengeSolverStatusApi } from "../lib/api";
 import {
@@ -7,26 +8,6 @@ import {
 } from "../lib/config-store";
 import { printJson, printSuccess, printTable } from "../lib/output";
 import { resolveOptionalSolverAddress } from "../lib/wallet";
-
-type ChallengeRecord = {
-  id: string;
-  status: string;
-  deadline: string;
-  submissions_count?: number;
-};
-
-type SubmissionRecord = {
-  score?: string | null;
-};
-
-type SolverStatusRecord = {
-  solver_address: string;
-  submissions_used: number;
-  submissions_remaining: number | null;
-  max_submissions_per_solver: number | null;
-  claimable: string;
-  can_claim: boolean;
-};
 
 function formatCountdown(deadline: string) {
   const deadlineMs = new Date(deadline).getTime();
@@ -59,8 +40,7 @@ export function buildStatusCommand() {
       requireConfigValues(config, ["api_url"]);
 
       const response = await getChallengeApi(id);
-      const challenge = response.data.challenge as ChallengeRecord;
-      const leaderboard = response.data.leaderboard as SubmissionRecord[];
+      const { challenge, leaderboard, submissions } = response.data;
       const solverAddress = resolveOptionalSolverAddress(opts.address);
       const solver = solverAddress
         ? (await getChallengeSolverStatusApi(challenge.id, solverAddress)).data
@@ -72,17 +52,22 @@ export function buildStatusCommand() {
         status: challenge.status,
         deadline: challenge.deadline,
         countdown: formatCountdown(challenge.deadline),
-        submissions:
-          challenge.submissions_count ?? response.data.submissions.length,
+        submissions: challenge.submissions_count ?? submissions.length,
         topScore,
-      };
-      const payload = {
-        ...summary,
-        solver,
       };
 
       if (opts.format === "json") {
-        printJson(payload);
+        printJson(
+          cliChallengeStatusOutputSchema.parse({
+            challenge,
+            summary: {
+              countdown: summary.countdown,
+              submissions: summary.submissions,
+              top_score: summary.topScore,
+            },
+            solver_status: solver,
+          }),
+        );
         return;
       }
 

@@ -4,7 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { resolveOfficialScorerImage } from "@agora/common";
+import {
+  cliChallengeGetOutputSchema,
+  cliChallengeStatusOutputSchema,
+  resolveOfficialScorerImage,
+} from "@agora/common";
 import { buildGetCommand } from "../src/commands/get.js";
 import { resolveArtifactFileName } from "../src/commands/get.js";
 import { buildListCommand } from "../src/commands/list.js";
@@ -245,17 +249,12 @@ test("get and status commands rely on AGORA_API_URL only", async () => {
       );
     });
 
-    const getPayload = JSON.parse(getLogs.join("\n")) as {
-      artifacts: {
-        public: unknown[];
-      };
-      submissions: Array<{ on_chain_sub_id: number }>;
-      leaderboard: unknown[];
-    };
-    const statusPayload = JSON.parse(statusLogs.join("\n")) as {
-      submissions: number;
-      topScore: string | null;
-    };
+    const getPayload = cliChallengeGetOutputSchema.parse(
+      JSON.parse(getLogs.join("\n")),
+    );
+    const statusPayload = cliChallengeStatusOutputSchema.parse(
+      JSON.parse(statusLogs.join("\n")),
+    );
     const submissionStatusPayload = JSON.parse(
       submissionStatusLogs.join("\n"),
     ) as {
@@ -267,11 +266,65 @@ test("get and status commands rely on AGORA_API_URL only", async () => {
     assert.equal(getPayload.submissions[0]?.on_chain_sub_id, 0);
     assert.deepEqual(getPayload.artifacts.public, []);
     assert.deepEqual(getPayload.leaderboard, []);
-    assert.equal(statusPayload.submissions, 2);
-    assert.equal(statusPayload.topScore, null);
+    assert.equal(statusPayload.summary.submissions, 2);
+    assert.equal(statusPayload.summary.top_score, null);
     assert.equal(submissionStatusPayload.scoringStatus, "pending");
     assert.equal(submissionStatusPayload.terminal, false);
     assert.equal(submissionStatusPayload.job?.status, "queued");
+  } finally {
+    process.env = originalEnv;
+    global.fetch = originalFetch;
+  }
+});
+
+test("submission-status handles intent-only payloads without a submission row", async () => {
+  const originalEnv = { ...process.env };
+  const originalFetch = global.fetch;
+  process.env = { AGORA_API_URL: "https://api.example" };
+  global.fetch = async (input) => {
+    const url = String(input);
+    assert.match(
+      url,
+      /\/api\/submissions\/22222222-2222-4222-8222-222222222222\/status$/,
+    );
+    return new Response(
+      JSON.stringify({
+        data: {
+          refs: {
+            intentId: "33333333-3333-4333-8333-333333333333",
+            submissionId: "22222222-2222-4222-8222-222222222222",
+            challengeId,
+            challengeAddress,
+            onChainSubmissionId: null,
+          },
+          phase: "intent_created",
+          submission: null,
+          proofBundle: null,
+          job: null,
+          lastError: null,
+          lastErrorPhase: null,
+          scoringStatus: "pending",
+          statusDetail: null,
+          terminal: false,
+          recommendedPollSeconds: 15,
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  try {
+    const logs = await withConsoleCapture(async () => {
+      await buildSubmissionStatusCommand().parseAsync(
+        ["22222222-2222-4222-8222-222222222222"],
+        {
+          from: "user",
+        },
+      );
+    });
+
+    assert.match(logs.join("\n"), /intent_created/);
+    assert.match(logs.join("\n"), /not indexed yet/i);
   } finally {
     process.env = originalEnv;
     global.fetch = originalFetch;
@@ -531,21 +584,42 @@ test("status and get commands expose solver-specific submission limits and claim
       });
     });
 
-    const getPayload = JSON.parse(getLogs.join("\n")) as {
-      solver: { claimable: string; submissions_remaining: number };
-    };
-    const statusPayload = JSON.parse(statusLogs.join("\n")) as {
-      solver: { can_claim: boolean; submissions_used: number };
-    };
+    const getPayload = cliChallengeGetOutputSchema.parse(
+      JSON.parse(getLogs.join("\n")),
+    );
+    const statusPayload = cliChallengeStatusOutputSchema.parse(
+      JSON.parse(statusLogs.join("\n")),
+    );
 
-    assert.equal(getPayload.solver.claimable, "5000000");
-    assert.equal(getPayload.solver.submissions_remaining, 1);
-    assert.equal(statusPayload.solver.can_claim, true);
-    assert.equal(statusPayload.solver.submissions_used, 2);
+    assert.equal(getPayload.solver_status?.claimable, "5000000");
+    assert.equal(getPayload.solver_status?.submissions_remaining, 1);
+    assert.equal(statusPayload.solver_status?.can_claim, true);
+    assert.equal(statusPayload.solver_status?.submissions_used, 2);
   } finally {
     process.env = originalEnv;
     global.fetch = originalFetch;
   }
+});
+
+test("top-level help marks agent and operator lanes explicitly", () => {
+  withTempHome((homeDir) => {
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "src/index.ts", "--help"],
+      {
+        cwd: cliDir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          HOME: homeDir,
+        },
+      },
+    );
+
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /\[agent\].*Submit a submission file/i);
+    assert.match(result.stdout, /\[operator\].*Post a new challenge on-chain/i);
+  });
 });
 
 test("submission-status --watch prefers the submission event stream", async () => {

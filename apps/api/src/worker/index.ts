@@ -38,6 +38,7 @@ import {
   initWorkerObservability,
   workerLogger,
 } from "../lib/observability.js";
+import { reconcileStaleUnmatchedSubmissions } from "../lib/submission-workflow.js";
 import { sweepChallengeLifecycle } from "./chain.js";
 import { startWorkerInternalServer } from "./internal-server.js";
 import { processJob } from "./jobs.js";
@@ -677,6 +678,20 @@ export async function startWorker() {
 
         if (now - lastFinalizeSweepAt >= timing.finalizeSweepIntervalMs) {
           await sweepChallengeLifecycle(db, log);
+          const unmatchedSweep = await reconcileStaleUnmatchedSubmissions({
+            db,
+            logger: structuredWorkerLogger,
+            requestId: runtimeWorkerId,
+          });
+          if (
+            unmatchedSweep.scannedRows > 0 ||
+            unmatchedSweep.failedGroups > 0
+          ) {
+            log("info", "Completed stale unmatched submission sweep", {
+              runtimeWorkerId,
+              ...unmatchedSweep,
+            });
+          }
           lastFinalizeSweepAt = now;
         }
 

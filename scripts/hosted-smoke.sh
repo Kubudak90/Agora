@@ -59,10 +59,7 @@ MIN_DISPUTE_WINDOW_HOURS="$(node --import tsx -e '
 import { CHALLENGE_LIMITS } from "./packages/common/src/constants.ts";
 process.stdout.write(String(CHALLENGE_LIMITS.disputeWindowMinHours));
 ')"
-if [[ -n "${AGORA_E2E_SCORER_IMAGE:-}" ]]; then
-  E2E_SCORER_IMAGE="$AGORA_E2E_SCORER_IMAGE"
-else
-  E2E_SCORER_IMAGE="$(node --import tsx -e '
+E2E_SCORER_IMAGE="$(node --import tsx -e '
 import { resolveOfficialScorerImage } from "./packages/common/src/index.ts";
 
 const image = resolveOfficialScorerImage("official_table_metric_v1");
@@ -74,7 +71,6 @@ if (!image) {
 
 	process.stdout.write(image);
 ')"
-fi
 E2E_DEADLINE_MINUTES="${AGORA_E2E_DEADLINE_MINUTES:-2}"
 E2E_DISPUTE_WINDOW_HOURS="${AGORA_E2E_DISPUTE_WINDOW_HOURS:-$MIN_DISPUTE_WINDOW_HOURS}"
 E2E_MAX_FINALIZE_WAIT_SECONDS="${AGORA_E2E_MAX_FINALIZE_WAIT_SECONDS:-600}"
@@ -117,12 +113,50 @@ fi
 if ! docker image inspect "$E2E_SCORER_IMAGE" >/dev/null 2>&1; then
   echo "Pulling scorer image: $E2E_SCORER_IMAGE"
   if ! docker pull "$E2E_SCORER_IMAGE" >/dev/null; then
-    fail "scorer image is not available locally or pullable (${E2E_SCORER_IMAGE}). Publish the official GHCR image or override AGORA_E2E_SCORER_IMAGE."
+    fail "scorer image is not available locally or pullable (${E2E_SCORER_IMAGE}). Publish the official GHCR image referenced by the scorer catalog and retry."
   fi
 fi
 
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+SMOKE_ARTIFACT_DIR="${AGORA_SMOKE_ARTIFACT_DIR:-$ROOT_DIR/artifacts/smoke/hosted/${RUN_ID}}"
 TMP_DIR="$(mktemp -d -t agora-e2e-XXXXXX)"
-cleanup() { rm -rf "$TMP_DIR"; }
+challenge_id=""
+submission_uuid=""
+challenge_address=""
+start_scoring_tx_hash=""
+persist_smoke_artifacts() {
+  mkdir -p "$SMOKE_ARTIFACT_DIR"
+  if [[ -d "$TMP_DIR" ]]; then
+    cp -R "$TMP_DIR"/. "$SMOKE_ARTIFACT_DIR"/ 2>/dev/null || true
+  fi
+  RUN_ID_ENV="$RUN_ID" \
+  LANE_ENV="operator_trusted_spec" \
+  ENTRYPOINT_ENV="agora post" \
+  CHALLENGE_ID_ENV="$challenge_id" \
+  SUBMISSION_ID_ENV="$submission_uuid" \
+  CHALLENGE_ADDRESS_ENV="$challenge_address" \
+  START_SCORING_TX_ENV="$start_scoring_tx_hash" \
+  TITLE_ENV="${E2E_TITLE:-}" \
+  DEADLINE_ENV="${E2E_DEADLINE:-}" \
+  node --input-type=module - <<'EOF' >"$SMOKE_ARTIFACT_DIR/metadata.json"
+const metadata = {
+  run_id: process.env.RUN_ID_ENV,
+  lane: process.env.LANE_ENV,
+  entrypoint: process.env.ENTRYPOINT_ENV,
+  challenge_id: process.env.CHALLENGE_ID_ENV || null,
+  submission_id: process.env.SUBMISSION_ID_ENV || null,
+  challenge_address: process.env.CHALLENGE_ADDRESS_ENV || null,
+  start_scoring_tx_hash: process.env.START_SCORING_TX_ENV || null,
+  title: process.env.TITLE_ENV || null,
+  deadline: process.env.DEADLINE_ENV || null,
+};
+process.stdout.write(`${JSON.stringify(metadata, null, 2)}\n`);
+EOF
+}
+cleanup() {
+  persist_smoke_artifacts
+  rm -rf "$TMP_DIR"
+}
 trap cleanup EXIT
 
 if ! [[ "$E2E_DISPUTE_WINDOW_HOURS" =~ ^[0-9]+$ ]]; then
@@ -246,63 +280,24 @@ print((datetime.now(timezone.utc) + timedelta(minutes=minutes)).strftime("%Y-%m-
 PY
 )"
 
-cat >"$TMP_DIR/challenge.yaml" <<YAML
-schema_version: 5
-id: e2e-$(date +%s)
-title: "${E2E_TITLE}"
-domain: longevity
-type: reproducibility
-description: "Automated end-to-end validation challenge."
-execution:
-  version: v1
-  template: official_table_metric_v1
-  metric: r2
-  comparator: maximize
-  scorer_image: "${E2E_SCORER_IMAGE}"
-  evaluation_artifact_uri: "${TMP_DIR}/ground_truth.csv"
-  evaluation_contract:
-    kind: csv_table
-    columns:
-      required: [id, value]
-      id: id
-      value: value
-      allow_extra: false
-  policies:
-    coverage_policy: reject
-    duplicate_id_policy: reject
-    invalid_value_policy: reject
-artifacts:
-  - artifact_id: artifact-source
-    role: source_data
-    visibility: public
-    uri: "${TMP_DIR}/training_data.csv"
-    file_name: training_data.csv
-  - artifact_id: artifact-hidden
-    role: reference_output
-    visibility: private
-    uri: "${TMP_DIR}/ground_truth.csv"
-    file_name: ground_truth.csv
-submission_contract:
-  version: v1
-  kind: csv_table
-  file:
-    extension: .csv
-    mime: text/csv
-    max_bytes: 10485760
-  columns:
-    required: [id, value]
-    id: id
-    value: value
-    allow_extra: false
-reward:
-  total: "1"
-  distribution: winner_take_all
-deadline: "${E2E_DEADLINE}"
-tags: ["e2e","reproducibility"]
-minimum_score: 0.0
-dispute_window_hours: ${E2E_DISPUTE_WINDOW_HOURS}
-lab_tba: "0x0000000000000000000000000000000000000000"
-YAML
+E2E_SPEC_ID="e2e-$(date +%s)"
+echo "Smoke artifacts will be persisted under: $SMOKE_ARTIFACT_DIR"
+echo "Generating canonical trusted challenge spec artifact..."
+node --import tsx scripts/build-hosted-smoke-challenge.ts \
+  --id "$E2E_SPEC_ID" \
+  --title "$E2E_TITLE" \
+  --deadline "$E2E_DEADLINE" \
+  --dispute-window-hours "$E2E_DISPUTE_WINDOW_HOURS" \
+  --ground-truth "$TMP_DIR/ground_truth.csv" \
+  --training-data "$TMP_DIR/training_data.csv" \
+  --output-yaml "$TMP_DIR/challenge.yaml" \
+  --output-json "$TMP_DIR/challenge.json" \
+  --output-validation "$TMP_DIR/challenge.validation.json" \
+  || {
+    echo "Generated spec validation artifact:"
+    cat "$TMP_DIR/challenge.validation.json" 2>/dev/null || true
+    fail "canonical hosted smoke spec generation failed"
+  }
 
 echo "Step 2/${TOTAL_STEPS}: Posting challenge..."
 post_json="$("${AGORA_CMD[@]}" post "$TMP_DIR/challenge.yaml" --format json)" || fail "agora post"

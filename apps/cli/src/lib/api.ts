@@ -9,24 +9,106 @@ import {
 import {
   AGORA_ERROR_CODES,
   AgoraError,
+  type SubmissionStatusOutput,
+  type SubmissionWaitStatusOutput,
   apiErrorResponseSchema,
   authoringSessionTimelineSchema,
   readApiClientRuntimeConfig,
+  submissionStatusSchema,
+  submissionWaitStatusSchema,
 } from "@agora/common";
+import { z } from "zod";
 
 export type SubmissionStatusStreamEvent =
   | {
       event: "status" | "terminal";
-      data: unknown;
+      data: SubmissionStatusOutput | SubmissionWaitStatusOutput;
     }
   | {
       event: "keepalive";
-      data: unknown;
+      data: {
+        waitedMs: number;
+        recommendedPollSeconds: number;
+      };
     }
   | {
       event: "error";
-      data: unknown;
+      data: {
+        message: string;
+      };
     };
+
+const submissionStatusKeepaliveSchema = z
+  .object({
+    waitedMs: z.number().int().nonnegative(),
+    recommendedPollSeconds: z.number().int().positive(),
+  })
+  .strict();
+
+const submissionStatusStreamErrorSchema = z
+  .object({
+    message: z.string().min(1),
+  })
+  .strict();
+
+function parseSubmissionStatusStreamPayload(
+  eventName: "status" | "terminal" | "keepalive" | "error",
+  data: unknown,
+): SubmissionStatusStreamEvent["data"] {
+  if (eventName === "status" || eventName === "terminal") {
+    const waited = submissionWaitStatusSchema.safeParse(data);
+    if (waited.success) {
+      return waited.data;
+    }
+
+    const immediate = submissionStatusSchema.safeParse(data);
+    if (immediate.success) {
+      return immediate.data;
+    }
+
+    throw new AgoraError(
+      "Submission event stream sent an invalid status payload.",
+      {
+        code: AGORA_ERROR_CODES.apiRequestFailed,
+        retriable: true,
+        nextAction:
+          "Retry in a few seconds or inspect the API submission event stream response.",
+      },
+    );
+  }
+
+  if (eventName === "keepalive") {
+    const keepalive = submissionStatusKeepaliveSchema.safeParse(data);
+    if (keepalive.success) {
+      return keepalive.data;
+    }
+
+    throw new AgoraError(
+      "Submission event stream sent an invalid keepalive payload.",
+      {
+        code: AGORA_ERROR_CODES.apiRequestFailed,
+        retriable: true,
+        nextAction:
+          "Retry in a few seconds or inspect the API submission event stream response.",
+      },
+    );
+  }
+
+  const streamError = submissionStatusStreamErrorSchema.safeParse(data);
+  if (streamError.success) {
+    return streamError.data;
+  }
+
+  throw new AgoraError(
+    "Submission event stream sent an invalid error payload.",
+    {
+      code: AGORA_ERROR_CODES.apiRequestFailed,
+      retriable: true,
+      nextAction:
+        "Retry in a few seconds or inspect the API submission event stream response.",
+    },
+  );
+}
 
 function requireApiUrl() {
   const apiUrl = readApiClientRuntimeConfig().apiUrl;
@@ -112,8 +194,8 @@ function parseSseRecord(record: string): SubmissionStatusStreamEvent | null {
 
   return {
     event: eventName,
-    data,
-  } as SubmissionStatusStreamEvent;
+    data: parseSubmissionStatusStreamPayload(eventName, data),
+  };
 }
 
 export async function fetchApiJson<T>(pathname: string): Promise<T> {
@@ -135,11 +217,14 @@ export async function fetchOperatorApiJson<T>(
 ): Promise<T> {
   const apiUrl = requireApiUrl();
   const normalizedPath = pathname.startsWith("/") ? pathname : `/${pathname}`;
-  const response = await fetch(`${apiUrl.replace(/\/$/, "")}${normalizedPath}`, {
-    headers: {
-      authorization: `Bearer ${input.token}`,
+  const response = await fetch(
+    `${apiUrl.replace(/\/$/, "")}${normalizedPath}`,
+    {
+      headers: {
+        authorization: `Bearer ${input.token}`,
+      },
     },
-  });
+  );
   if (!response.ok) {
     throw await toApiRequestError(response);
   }

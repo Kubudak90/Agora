@@ -223,6 +223,11 @@ The CLI treats the YAML as the trusted poster-side spec, pins a sanitized public
 spec, and registers the trusted execution plan with Agora after the transaction
 confirms.
 
+This is an operator/internal trusted-spec command. It accepts only canonical
+trusted challenge specs. It is not the agent challenge-creation path, and it
+must not be used with authoring-intent fields such as `challenge_type_family`,
+`submission_kind`, `metric`, or `file_formats`.
+
 ```bash
 agora post challenge.yaml --format json
 ```

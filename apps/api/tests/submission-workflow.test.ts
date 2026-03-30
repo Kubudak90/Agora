@@ -5,6 +5,7 @@ import {
   SubmissionWorkflowError,
   buildSubmissionAgentAttributionWarning,
   cleanupSubmissionArtifact,
+  reconcileStaleUnmatchedSubmissions,
   reconcileTrackedSubmissionsForIntent,
   toSubmissionRegistrationResponse,
   validateSubmissionIntentPayloadBoundary,
@@ -161,6 +162,104 @@ test("reconcileTrackedSubmissionsForIntent reprojects tracked unmatched rows aft
   assert.equal(
     recordedTelemetry[0]?.challenge_address,
     "0x1111111111111111111111111111111111111111",
+  );
+});
+
+test("reconcileStaleUnmatchedSubmissions deduplicates match groups and reuses the tracked reconcile path", async () => {
+  const reconciledGroups: Array<Record<string, unknown>> = [];
+
+  const result = await reconcileStaleUnmatchedSubmissions(
+    {
+      db: {} as never,
+      logger: {
+        warn: () => undefined,
+      } as never,
+      requestId: "worker-req-1",
+      minAgeMs: 60_000,
+      limit: 50,
+    },
+    {
+      nowMs: () => Date.parse("2026-03-30T08:00:00.000Z"),
+      listUnmatchedSubmissionsOlderThanImpl: async () => [
+        {
+          challenge_id: "challenge-1",
+          on_chain_sub_id: 7,
+          solver_address: "0x2222222222222222222222222222222222222222",
+          result_hash: "0xhash-a",
+          tx_hash:
+            "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          scored: false,
+          first_seen_at: "2026-03-30T07:57:00.000Z",
+          last_seen_at: "2026-03-30T07:57:00.000Z",
+        },
+        {
+          challenge_id: "challenge-1",
+          on_chain_sub_id: 8,
+          solver_address: "0x2222222222222222222222222222222222222222",
+          result_hash: "0xhash-a",
+          tx_hash:
+            "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          scored: false,
+          first_seen_at: "2026-03-30T07:57:10.000Z",
+          last_seen_at: "2026-03-30T07:57:10.000Z",
+        },
+        {
+          challenge_id: "challenge-2",
+          on_chain_sub_id: 9,
+          solver_address: "0x3333333333333333333333333333333333333333",
+          result_hash: "0xhash-b",
+          tx_hash:
+            "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          scored: false,
+          first_seen_at: "2026-03-30T07:57:20.000Z",
+          last_seen_at: "2026-03-30T07:57:20.000Z",
+        },
+      ],
+      getChallengeByIdImpl: async (_db, challengeId) =>
+        ({
+          id: challengeId,
+          contract_address:
+            challengeId === "challenge-1"
+              ? "0x1111111111111111111111111111111111111111"
+              : "0x2222222222222222222222222222222222222222",
+        }) as never,
+      findActiveSubmissionIntentByMatchImpl: async (_db, input) =>
+        input.challengeId === "challenge-1"
+          ? ({
+              id: "intent-1",
+              challenge_id: "challenge-1",
+              solver_address: input.solverAddress,
+              submitted_by_agent_id: "0992b396-a5b2-4cb1-97cd-94105cce2878",
+              result_hash: input.resultHash,
+              submission_cid: "ipfs://bafy-test",
+              trace_id: "trace-1",
+              expires_at: "2026-03-31T00:00:00.000Z",
+              created_at: "2026-03-30T07:50:00.000Z",
+            } as never)
+          : null,
+      reconcileTrackedSubmissionsForIntentImpl: async (input) => {
+        reconciledGroups.push(input as unknown as Record<string, unknown>);
+        return {
+          attempted: 2,
+          reconciled: 2,
+        };
+      },
+    },
+  );
+
+  assert.deepEqual(result, {
+    scannedRows: 3,
+    attemptedGroups: 2,
+    matchedIntentGroups: 1,
+    reconciledSubmissions: 2,
+    pendingGroups: 1,
+    failedGroups: 0,
+  });
+  assert.equal(reconciledGroups.length, 1);
+  assert.equal(reconciledGroups[0]?.route, "worker.unmatched_reconcile");
+  assert.equal(
+    reconciledGroups[0]?.agentId,
+    "0992b396-a5b2-4cb1-97cd-94105cce2878",
   );
 });
 

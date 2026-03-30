@@ -1,5 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import type {
+  AgentChallengeArtifacts,
+  AgentChallengeDetail,
+  AgentChallengeLeaderboardEntry,
+} from "@agora/common";
+import { cliChallengeGetOutputSchema } from "@agora/common";
 import { downloadToPath, getText } from "@agora/ipfs";
 import { Command } from "commander";
 import { getChallengeApi, getChallengeSolverStatusApi } from "../lib/api";
@@ -16,62 +22,6 @@ import {
 } from "../lib/output";
 import { resolveOptionalSolverAddress } from "../lib/wallet";
 
-type ChallengeRecord = {
-  id: string;
-  title: string;
-  domain: string;
-  challenge_type: string;
-  reward_amount: number | string;
-  deadline: string;
-  status: string;
-  spec_cid?: string | null;
-  submission_contract?: {
-    kind?: string | null;
-    file?: {
-      extension?: string | null;
-    } | null;
-  } | null;
-};
-
-type PublicArtifactRecord = {
-  role: string;
-  visibility: "public";
-  uri: string;
-  file_name?: string | null;
-  mime_type?: string | null;
-  description?: string | null;
-  url?: string | null;
-};
-
-type ChallengeArtifactsRecord = {
-  public: PublicArtifactRecord[];
-  private: Array<{
-    role: string;
-    visibility: "private";
-    file_name?: string | null;
-    mime_type?: string | null;
-    description?: string | null;
-  }>;
-  spec_cid: string | null;
-  spec_url: string | null;
-};
-
-type SubmissionRecord = {
-  on_chain_sub_id: number;
-  score?: string | null;
-  scored: boolean;
-  solver_address: string;
-};
-
-type SolverStatusRecord = {
-  solver_address: string;
-  submissions_used: number;
-  submissions_remaining: number | null;
-  max_submissions_per_solver: number | null;
-  claimable: string;
-  can_claim: boolean;
-};
-
 function filenameFromUrl(url: string, fallback: string) {
   try {
     const parsed = new URL(url);
@@ -83,8 +33,8 @@ function filenameFromUrl(url: string, fallback: string) {
 }
 
 function getArtifactFallbackExtension(
-  artifact: PublicArtifactRecord,
-  challenge: ChallengeRecord,
+  artifact: AgentChallengeArtifacts["public"][number],
+  challenge: AgentChallengeDetail,
 ) {
   if (artifact.mime_type === "text/csv") {
     return ".csv";
@@ -118,9 +68,9 @@ function artifactBaseName(role: string) {
 }
 
 export function resolveArtifactFileName(input: {
-  artifact: PublicArtifactRecord;
+  artifact: AgentChallengeArtifacts["public"][number];
   index: number;
-  challenge: ChallengeRecord;
+  challenge: AgentChallengeDetail;
 }) {
   const explicitFileName = input.artifact.file_name;
   if (
@@ -155,14 +105,12 @@ export function buildGetCommand() {
         requireConfigValues(config, ["api_url"]);
 
         const response = await getChallengeApi(id);
-        const challenge = response.data.challenge as ChallengeRecord;
-        const artifacts = response.data.artifacts as ChallengeArtifactsRecord;
-        const submissions = response.data.submissions as SubmissionRecord[];
-        const leaderboard = response.data.leaderboard as SubmissionRecord[];
+        const { challenge, artifacts, submissions, leaderboard } =
+          response.data;
         const solverAddress = resolveOptionalSolverAddress(opts.address);
         const solver = solverAddress
-          ? ((await getChallengeSolverStatusApi(challenge.id, solverAddress))
-              .data as SolverStatusRecord)
+          ? (await getChallengeSolverStatusApi(challenge.id, solverAddress))
+              .data
           : null;
 
         if (opts.download) {
@@ -193,16 +141,21 @@ export function buildGetCommand() {
               fileName = `${parsed.name}-${index + 1}${parsed.ext}`;
             }
             usedNames.add(fileName);
-            await downloadToPath(
-              artifact.uri,
-              path.join(targetDir, fileName),
-            );
+            await downloadToPath(artifact.uri, path.join(targetDir, fileName));
           }
           printSuccess(`Downloaded challenge assets to ${targetDir}`);
         }
 
         if (opts.format === "json") {
-          printJson({ challenge, artifacts, submissions, leaderboard, solver });
+          printJson(
+            cliChallengeGetOutputSchema.parse({
+              challenge,
+              artifacts,
+              submissions,
+              leaderboard,
+              solver_status: solver,
+            }),
+          );
           return;
         }
 
@@ -236,7 +189,7 @@ export function buildGetCommand() {
         if (submissions.length > 0) {
           printWarning("Submissions");
           const submissionRows = submissions.map(
-            (submission: SubmissionRecord, index: number) => ({
+            (submission: AgentChallengeLeaderboardEntry, index: number) => ({
               rank: index + 1,
               on_chain_sub_id: submission.on_chain_sub_id,
               score: submission.score ?? "",
