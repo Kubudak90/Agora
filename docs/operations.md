@@ -226,6 +226,7 @@ Key handling rules:
 - The active `kid` must exist in the worker private key set.
 - `POST /api/submissions/intent` now uses the worker bridge to open the uploaded sealed CID before persisting the `submission_intent`.
 - Services launched through `scripts/run-node-with-root-env.mjs` can load seal keys from disk via `AGORA_SUBMISSION_SEAL_PUBLIC_KEY_PEM_FILE`, `AGORA_SUBMISSION_OPEN_PRIVATE_KEY_PEM_FILE`, and `AGORA_SUBMISSION_OPEN_PRIVATE_KEYS_JSON_FILE`.
+- For local development, keep file-backed keys under `.secret/keys/` instead of the repo root so root stays free of secret clutter.
 - `AGORA_SUBMISSION_OPEN_PRIVATE_KEYS_JSON` is the rotation path. Keep the active key plus any previous keys whose still-pending sealed submissions need to be scored.
 - `AGORA_SUBMISSION_OPEN_PRIVATE_KEY_PEM` is the simple single-key path. If both sources are set for the active `kid`, they must match.
 - `GET /api/submissions/public-key` returns the active public key only when the worker validation bridge is configured too. Sealed submission validity is now enforced at submission time as well as scoring time.

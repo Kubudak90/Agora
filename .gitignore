@@ -8,12 +8,15 @@ dist/
 __pycache__/
 *.py[cod]
 .mcp.json
+.claude/settings.local.json
 coverage/
 .claude/worktrees/
 .agora-runtime-version
 artifacts/runtime/
 artifacts/smoke/
 artifacts/stress/
+TESTING-LOG.md
+tmp/
 packages/common/release-metadata.json
 
 # Foundry

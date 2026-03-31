@@ -466,6 +466,7 @@ Expected signals:
 - `/api/worker-health` reports `workers.healthy > 0`, `workers.healthyWorkersForActiveRuntimeVersion > 0`, `sealing.workerReady=true`, the same active `keyId`, plus `sealing.publicKeyFingerprint`, `sealing.derivedPublicKeyFingerprint`, and `sealing.selfCheckOk=true` when the worker private key matches the API public key.
 - `/internal/sealed-submissions/healthz` returns the worker `keyId`, `publicKeyFingerprint`, and `derivedPublicKeyFingerprint`; the worker and API fingerprints must match.
 - File-backed key loading is supported through `AGORA_SUBMISSION_SEAL_PUBLIC_KEY_PEM_FILE`, `AGORA_SUBMISSION_OPEN_PRIVATE_KEY_PEM_FILE`, and `AGORA_SUBMISSION_OPEN_PRIVATE_KEYS_JSON_FILE` when services are launched through the shared runtime loader.
+- For local setups, prefer `.secret/keys/` for those files rather than storing PEMs in the repo root.
 
 If the public key endpoint returns `503`, the web UI should block private submissions rather than falling back to a fake privacy claim.
 
