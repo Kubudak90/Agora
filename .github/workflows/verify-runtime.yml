@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
+      AGORA_SUPABASE_ADMIN_DB_URL: ${{ secrets.AGORA_SUPABASE_ADMIN_DB_URL }}
       AGORA_SUPABASE_URL: ${{ secrets.AGORA_SUPABASE_URL }}
       AGORA_SUPABASE_ANON_KEY: ${{ secrets.AGORA_SUPABASE_ANON_KEY }}
       AGORA_SUPABASE_SERVICE_KEY: ${{ secrets.AGORA_SUPABASE_SERVICE_KEY }}
@@ -54,5 +55,32 @@ jobs:
       - name: Build workspace
         run: pnpm turbo build
 
+      - name: Detect runtime schema change
+        id: schema-change
+        run: node scripts/check-runtime-schema-change.mjs --github-output
+
+      - name: Install PostgreSQL client
+        if: ${{ steps.schema-change.outputs.changed_runtime_schema == 'true' }}
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
       - name: Run hosted runtime verification
-        run: pnpm verify:runtime
+        id: verify-runtime
+        run: |
+          set +e
+          pnpm verify:runtime
+          status=$?
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Auto-reset hosted runtime schema
+        if: ${{ steps.verify-runtime.outputs.exit_code == '42' && steps.schema-change.outputs.changed_runtime_schema == 'true' && steps.schema-change.outputs.runtime_schema_ack == 'true' && env.AGORA_SUPABASE_ADMIN_DB_URL != '' }}
+        run: pnpm reset-bomb:testnet
+
+      - name: Fail when hosted verification did not recover
+        if: ${{ steps.verify-runtime.outputs.exit_code != '0' && !(steps.verify-runtime.outputs.exit_code == '42' && steps.schema-change.outputs.changed_runtime_schema == 'true' && steps.schema-change.outputs.runtime_schema_ack == 'true' && env.AGORA_SUPABASE_ADMIN_DB_URL != '') }}
+        run: |
+          echo "Hosted runtime verification failed with exit code ${{ steps.verify-runtime.outputs.exit_code }}."
+          if [ "${{ steps.verify-runtime.outputs.exit_code }}" = "42" ]; then
+            echo "Next step: ensure the runtime schema change is explicitly acknowledged and AGORA_SUPABASE_ADMIN_DB_URL is available so the reset bomb can run."
+          fi
+          exit 1

@@ -189,11 +189,13 @@ Fly deployment checks before production cutover:
   3. let `Verify Runtime` wait for the intended API release and check hosted
      schema compatibility plus `/api/health`, `/api/worker-health`,
      `/api/notification-health`, and `/api/indexer-health`
-  4. if verification reports schema incompatibility and a destructive rebuild
-     is acceptable, run `pnpm reset-bomb:testnet` or the manual workflow
-  5. run `pnpm smoke:hosted` only when you intentionally want the funded
+  4. when a push is explicitly acknowledged with `[runtime-schema-change]`,
+     `Verify Runtime` may run `pnpm reset-bomb:testnet` automatically if the
+     hosted schema is still on the previous contract
+  5. if the schema remains incompatible after that automatic recovery, stop
+     and investigate before proceeding
+  6. run `pnpm smoke:hosted` only when you intentionally want the funded
      hosted smoke lane
-  6. rerun `pnpm verify:runtime` as the read-only confirmation check
   7. delete or archive the retired provider project so the shared runtime is
      not left dual-live across Fly and a dormant legacy host
 

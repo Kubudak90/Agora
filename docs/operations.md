@@ -374,6 +374,7 @@ Release prerequisites:
 - `gitSha` on Fly is expected through the stamped runtime metadata and should stay aligned with `AGORA_RELEASE_GIT_SHA`
 - `AGORA_SUPABASE_ADMIN_DB_URL` is required only for destructive reset bomb
 - Any PR or direct push that changes `packages/db/src/schema-compatibility.ts` or `packages/db/supabase/migrations/001_baseline.sql` must include `[runtime-schema-change]` in the PR title or commit message so CI fails loud until the destructive reset plan is acknowledged
+- `Verify Runtime` is allowed to auto-run `pnpm reset-bomb:testnet` only for explicitly acknowledged `[runtime-schema-change]` pushes when hosted verification fails on the runtime schema contract itself
 
 ---
 

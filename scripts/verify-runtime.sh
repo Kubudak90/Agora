@@ -40,6 +40,11 @@ fail() {
   exit 1
 }
 
+fail_schema_mismatch() {
+  echo "[FAIL] $1" >&2
+  exit 42
+}
+
 require_env() {
   local key="$1"
   if [[ -z "${!key:-}" ]]; then
@@ -104,7 +109,7 @@ echo "[STEP] Keep live runtime schema in place"
 
 echo "[STEP] Verify runtime schema compatibility"
 if ! pnpm schema:verify; then
-  fail "Live runtime schema is incompatible with the current code. Next step: run pnpm reset-bomb:testnet after confirming the target environment is ready for a destructive reset."
+  fail_schema_mismatch "Live runtime schema is incompatible with the current code. Next step: run pnpm reset-bomb:testnet after confirming the target environment is ready for a destructive reset."
 fi
 
 echo "[STEP] Verify official scorers"

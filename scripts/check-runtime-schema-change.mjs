@@ -89,8 +89,32 @@ function hasRuntimeSchemaAck(diffBase) {
   return typeof prTitle === "string" && prTitle.includes(ACK_TOKEN);
 }
 
+function writeGithubOutput(output) {
+  const githubOutputPath = process.env.GITHUB_OUTPUT?.trim();
+  if (!githubOutputPath) {
+    return;
+  }
+
+  for (const [key, value] of Object.entries(output)) {
+    fs.appendFileSync(githubOutputPath, `${key}=${value}\n`);
+  }
+}
+
+const emitGithubOutput = process.argv.includes("--github-output");
+
 const diffBase = resolveDiffBase();
 const changedRuntimeSchemaFiles = readChangedRuntimeSchemaFiles(diffBase);
+const acknowledged =
+  changedRuntimeSchemaFiles.length > 0 && hasRuntimeSchemaAck(diffBase);
+
+if (emitGithubOutput) {
+  writeGithubOutput({
+    changed_runtime_schema:
+      changedRuntimeSchemaFiles.length > 0 ? "true" : "false",
+    runtime_schema_ack: acknowledged ? "true" : "false",
+    runtime_schema_files: changedRuntimeSchemaFiles.join(","),
+  });
+}
 
 if (changedRuntimeSchemaFiles.length === 0) {
   console.log(
@@ -99,7 +123,7 @@ if (changedRuntimeSchemaFiles.length === 0) {
   process.exit(0);
 }
 
-if (hasRuntimeSchemaAck(diffBase)) {
+if (acknowledged) {
   console.log(
     `[runtime-schema-change] acknowledged for ${changedRuntimeSchemaFiles.join(", ")}`,
   );
