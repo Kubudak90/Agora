@@ -53,6 +53,7 @@ export type SolverPortfolio = {
 
 export type PublicLeaderboardEntry = {
   address: string;
+  agentName: string | null;
   totalSubmissions: number;
   challengesParticipated: number;
   scoredSubmissions: number;

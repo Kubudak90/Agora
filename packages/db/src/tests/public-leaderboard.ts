@@ -41,4 +41,13 @@ assert.deepEqual(
   "public leaderboard query must be finalized-only",
 );
 
+const submissionSelect = calls.find((call) => call.method === "select")
+  ?.args[0];
+assert.equal(typeof submissionSelect, "string");
+assert.match(
+  String(submissionSelect),
+  /submitted_by_agent:auth_agents\(agent_name\)/,
+  "public leaderboard query should include the registered agent name",
+);
+
 console.log("public leaderboard query guard passed");

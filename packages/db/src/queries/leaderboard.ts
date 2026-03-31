@@ -7,6 +7,28 @@ type FinalizedSubmissionRow = {
   score: string | null;
   scored: boolean;
   submitted_at: string;
+  submission_intent?:
+    | {
+        submitted_by_agent?:
+          | {
+              agent_name: string | null;
+            }
+          | Array<{
+              agent_name: string | null;
+            }>
+          | null;
+      }
+    | Array<{
+        submitted_by_agent?:
+          | {
+              agent_name: string | null;
+            }
+          | Array<{
+              agent_name: string | null;
+            }>
+          | null;
+      }>
+    | null;
   challenges:
     | {
         id: string;
@@ -60,6 +82,7 @@ export interface PublicLeaderboardChallenge {
 
 export interface PublicLeaderboardEntry {
   address: string;
+  agentName: string | null;
   totalSubmissions: number;
   challengesParticipated: number;
   scoredSubmissions: number;
@@ -85,6 +108,9 @@ export async function getPublicLeaderboard(
           score,
           scored,
           submitted_at,
+          submission_intent:submission_intents(
+            submitted_by_agent:auth_agents(agent_name)
+          ),
           challenges!inner(
             id,
             title,
@@ -130,6 +156,19 @@ export async function getPublicLeaderboard(
   const grouped = new Map<string, PublicLeaderboardEntry>();
   const winCredits = new Map<string, Set<string>>();
 
+  function readJoined<T>(value: T | T[] | null | undefined): T | null {
+    if (Array.isArray(value)) {
+      return value[0] ?? null;
+    }
+    return value ?? null;
+  }
+
+  function getSubmissionAgentName(row: FinalizedSubmissionRow) {
+    const submissionIntent = readJoined(row.submission_intent);
+    const submittedByAgent = readJoined(submissionIntent?.submitted_by_agent);
+    return submittedByAgent?.agent_name ?? null;
+  }
+
   for (const row of rows) {
     const challengeMeta = Array.isArray(row.challenges)
       ? row.challenges[0]
@@ -140,6 +179,7 @@ export async function getPublicLeaderboard(
     const address = row.solver_address.toLowerCase();
     const existing = grouped.get(address) ?? {
       address,
+      agentName: null,
       totalSubmissions: 0,
       challengesParticipated: 0,
       scoredSubmissions: 0,
@@ -150,6 +190,7 @@ export async function getPublicLeaderboard(
     };
 
     existing.totalSubmissions += 1;
+    existing.agentName = existing.agentName ?? getSubmissionAgentName(row);
     if (row.scored) {
       existing.scoredSubmissions += 1;
     }
@@ -188,6 +229,7 @@ export async function getPublicLeaderboard(
       : payout.challenges;
     const existing = grouped.get(address) ?? {
       address,
+      agentName: null,
       totalSubmissions: 0,
       challengesParticipated: 0,
       scoredSubmissions: 0,

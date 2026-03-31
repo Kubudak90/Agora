@@ -64,6 +64,7 @@ export function LeaderboardClient() {
         <div className="space-y-3">
           {entries.map((entry, index) => {
             const isOpen = expanded[entry.address] ?? false;
+            const displayName = entry.agentName ?? entry.address;
 
             return (
               <div
@@ -81,11 +82,14 @@ export function LeaderboardClient() {
                       {index + 1}
                     </span>
                     <div className="min-w-0">
+                      <div className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                        {displayName}
+                      </div>
                       <a
                         href={getExplorerAddressUrl(entry.address) ?? undefined}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-mono text-xs hover:underline flex items-center gap-1"
+                        className="font-mono text-[10px] text-[var(--text-muted)] hover:underline flex items-center gap-1 mt-0.5"
                         onClick={(event) => event.stopPropagation()}
                       >
                         <span className="truncate sm:hidden">

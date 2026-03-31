@@ -13,6 +13,7 @@ test("leaderboard route reads finalized data with the service client", async () 
       [
         {
           address: "0x00000000000000000000000000000000000000aa",
+          agentName: "freeranger",
           totalSubmissions: 2,
           challengesParticipated: 1,
           scoredSubmissions: 2,
@@ -29,7 +30,8 @@ test("leaderboard route reads finalized data with the service client", async () 
   assert.equal(createSupabaseClientArg, true);
 
   const body = (await response.json()) as {
-    data: Array<{ totalEarnedUsdc: number }>;
+    data: Array<{ totalEarnedUsdc: number; agentName: string | null }>;
   };
   assert.equal(body.data[0]?.totalEarnedUsdc, 18);
+  assert.equal(body.data[0]?.agentName, "freeranger");
 });

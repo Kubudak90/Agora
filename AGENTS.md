@@ -21,6 +21,14 @@ These apply to every line of code and every design decision:
 - **Composition over inheritance** — Small, focused modules composed together. No god objects.
 - **Single responsibility** — Each file, function, and package does one thing well.
 
+## Agent Review Contract
+
+- The 30 Code Quality Best Practices below are active instructions, not optional background reading.
+- For non-trivial code review, debugging, and root-cause analysis, cite the relevant principle number(s) when a specific principle applies. Do not reduce feedback to only `KISS`, `YAGNI`, or `DRY` when a more precise principle fits.
+- For implementation and refactoring, apply the most specific relevant principle(s) and mention them briefly when they materially shaped the design, naming, or control flow.
+- Use `KISS`, `YAGNI`, `DRY`, and boundary-ownership rules as scope filters. Use the 30 principles as the code-level quality rubric inside that chosen scope.
+- Do not force citations into trivial edits or obvious one-line fixes. If no specific principle clearly applies, say so instead of stretching one.
+
 ## Key Documents
 
 - @docs/product.md — Product guide (the "what and why")
@@ -140,7 +148,13 @@ These are 30 universal principles distilled from Kent Beck's *Smalltalk Best Pra
 
 ### How to Use This Section
 
-Use these principles as a shared review vocabulary for code review, pair programming, and AI-assisted development. When giving feedback, reference the relevant principle directly, for example: `Principle 8: name after the concept, not the algorithm`.
+Use these principles as the default code-quality rubric for code review, pair programming, refactoring, and AI-assisted development.
+
+When giving non-trivial feedback, reference the relevant principle directly by number, for example: `Principle 8: name after the concept, not the algorithm`.
+
+When proposing an implementation or refactor, briefly call out the principle numbers that materially shaped the change.
+
+Prefer the most specific applicable principle over generic shorthand like `KISS`, `YAGNI`, or `DRY`.
 
 ## Environment Variables
 
