@@ -550,7 +550,7 @@ export async function processJob(
       output_hash: scoringOutcome.proof.outputHash,
       container_image_hash: scoringOutcome.proof.containerImageDigest,
       scorer_log: null,
-      reproducible: true,
+      reproducible: false,
     });
 
     const txHash = await resolvedDeps.postScoreAndWaitForConfirmation(

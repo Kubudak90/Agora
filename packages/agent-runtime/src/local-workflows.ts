@@ -31,7 +31,6 @@ import {
   resolveChallengeExecutionFromPlanCache,
   resolveChallengeRuntimeConfigFromPlanCache,
   resolvePinnedChallengeExecutionFromSpec,
-  resolveRuntimePrivateKey,
   resolveSubmissionOpenPrivateKeys,
   sealSubmission,
   serializeSealedSubmissionEnvelope,
@@ -40,7 +39,6 @@ import {
 import type { ProofBundle as ProofBundlePayload } from "@agora/common";
 import {
   createSupabaseClient,
-  createVerification,
   getChallengeById,
   getProofBundleBySubmissionId,
   getSubmissionById,
@@ -49,13 +47,14 @@ import { getJSON, getText } from "@agora/ipfs";
 import {
   type ExecuteScoringPipelineInput,
   type ScoringSpecRuntimeConfig,
+  type VerifyScoringReplayInput,
   executeScoringPipeline,
   resolveLocalScoringRuntimeConfig,
   resolveSubmissionSource,
+  verifyScoringReplay,
   wadToScore,
 } from "@agora/scorer";
 import { keccak256, toBytes } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
 import {
   cleanupSubmissionArtifactWithApi,
   createSubmissionIntentWithApi,
@@ -73,7 +72,6 @@ import {
 
 export { SUBMISSION_HELPER_WORKFLOW_VERSION } from "@agora/common";
 
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const SUBMISSION_DEADLINE_SAFETY_WINDOW_MS = 45_000;
 let scorerRunning = false;
 
@@ -825,10 +823,16 @@ export async function verifySubmission(input: {
   challengeId: string;
   submissionId: string;
   tolerance?: number;
-  recordVerification?: boolean;
 }) {
   return withScorerLock(async () => {
     const runtimeConfig = loadConfig();
+    const privateKeyPemsByKid = resolveSubmissionOpenPrivateKeys(runtimeConfig);
+    if (Object.keys(privateKeyPemsByKid).length === 0) {
+      throw cliWorkflowError(
+        "Internal verification requires submission opening keys in a trusted operator environment.",
+        "Set AGORA_SUBMISSION_OPEN_PRIVATE_KEYS_JSON or AGORA_SUBMISSION_OPEN_PRIVATE_KEY_PEM for the active seal key, then retry `agora verify`, or use `agora verify-public` instead.",
+      );
+    }
     const db = createSupabaseClient(true);
     const challenge = await getChallengeById(db, input.challengeId);
     const submission = await getSubmissionById(db, input.submissionId);
@@ -917,7 +921,12 @@ export async function verifySubmission(input: {
       policies: cachedRuntimeConfig.policies,
       specCid: (challenge as { spec_cid?: string | null }).spec_cid ?? null,
     });
-    const run = await executeScoringPipeline({
+    const verificationInput: VerifyScoringReplayInput = {
+      challengeId: challenge.id,
+      submissionId: submission.id,
+      challengeSpecCid:
+        (challenge as { spec_cid?: string | null }).spec_cid ?? null,
+      evaluationBundleCid: executionPlan.evaluationBundleCid,
       image: proofPayload.containerImageDigest ?? proof.container_image_hash,
       evaluationBundle: { cid: executionPlan.evaluationBundleCid },
       mount: executionPlan.mount,
@@ -925,54 +934,50 @@ export async function verifySubmission(input: {
         submissionCid: submission.submission_cid,
         challengeId: challenge.id,
         solverAddress: submission.solver_address,
-        privateKeyPemsByKid: resolveSubmissionOpenPrivateKeys(runtimeConfig),
+        privateKeyPemsByKid,
       }),
       submissionContract: scoringSpecConfig.submissionContract,
       evaluationContract: scoringSpecConfig.evaluationContract,
       metric: executionPlan.metric,
       policies: scoringSpecConfig.policies,
-    });
+      env: scoringSpecConfig.env,
+      expected: {
+        score: wadToScore(onChain.score),
+        tolerance: input.tolerance,
+        inputHash: proofPayload.inputHash ?? proof.input_hash,
+        outputHash: proofPayload.outputHash ?? proof.output_hash,
+        containerImageDigest:
+          proofPayload.containerImageDigest ?? proof.container_image_hash,
+      },
+    };
 
     try {
-      if (!run.result.ok) {
-        throw cliWorkflowError(
-          run.result.error ?? "Verification scorer rejected the submission.",
-          "Inspect the scorer error and retry with a valid proof bundle.",
-        );
-      }
-
+      const verification = await verifyScoringReplay(verificationInput);
       const onChainScore = wadToScore(onChain.score);
       const dbScore = submission.score ? wadToScore(submission.score) : null;
-      const tolerance = input.tolerance ?? 0.001;
-      const delta = Math.abs(run.result.score - onChainScore);
-      const match = delta <= tolerance;
-
-      if (input.recordVerification) {
-        const verifierPrivateKey = resolveRuntimePrivateKey(runtimeConfig);
-        const verifierAddress = verifierPrivateKey
-          ? privateKeyToAccount(verifierPrivateKey).address
-          : ZERO_ADDRESS;
-        await createVerification(db, {
-          proof_bundle_id: proof.id,
-          verifier_address: verifierAddress,
-          computed_score: run.result.score,
-          matches_original: match,
-          log_cid: null,
-        });
-      }
 
       return {
         challengeId: challenge.id,
         submissionId: submission.id,
-        localScore: run.result.score,
+        localScore: verification.localScore,
         onChainScore,
         dbScore,
-        delta,
-        tolerance,
-        match,
+        delta: verification.delta,
+        tolerance: verification.tolerance,
+        match: verification.match,
+        scoreMatch: verification.scoreMatch,
+        inputHashMatch: verification.inputHashMatch,
+        outputHashMatch: verification.outputHashMatch,
+        containerImageDigestMatch: verification.containerImageDigestMatch,
+        proof: verification.proof,
       };
-    } finally {
-      await run.cleanup();
+    } catch (error) {
+      throw cliWorkflowError(
+        error instanceof Error
+          ? error.message
+          : "Verification scorer rejected the submission.",
+        "Inspect the proof bundle, scorer image, and local Docker setup, then retry.",
+      );
     }
   });
 }

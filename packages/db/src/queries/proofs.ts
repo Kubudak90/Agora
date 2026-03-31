@@ -10,14 +10,6 @@ export interface ProofBundleInsert {
   reproducible?: boolean;
 }
 
-export interface VerificationInsert {
-  proof_bundle_id: string;
-  verifier_address: string;
-  computed_score: number;
-  matches_original: boolean;
-  log_cid?: string | null;
-}
-
 export async function upsertProofBundle(
   db: AgoraDbClient,
   payload: ProofBundleInsert,
@@ -47,21 +39,6 @@ export async function upsertProofBundle(
     return updated;
   }
   throw new Error(`Failed to upsert proof bundle: ${insertError.message}`);
-}
-
-export async function createVerification(
-  db: AgoraDbClient,
-  payload: VerificationInsert,
-) {
-  const { data, error } = await db
-    .from("verifications")
-    .insert(payload)
-    .select("*")
-    .single();
-  if (error) {
-    throw new Error(`Failed to create verification: ${error.message}`);
-  }
-  return data;
 }
 
 export async function getProofBundleBySubmissionId(

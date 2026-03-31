@@ -72,19 +72,6 @@ const API_PAID_ROUTES: PaidRoute[] = [
     priceUsd: 0.002,
     description: "Challenge leaderboard query",
   },
-  {
-    id: "verify-write",
-    method: "POST",
-    canonicalPath: "/api/verify",
-    paths: [
-      {
-        path: "/api/verify",
-        pattern: /^\/api\/verify$/,
-      },
-    ],
-    priceUsd: 0.02,
-    description: "Verification write endpoint",
-  },
 ];
 let x402ResolutionLogged = false;
 

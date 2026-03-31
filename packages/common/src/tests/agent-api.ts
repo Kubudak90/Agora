@@ -13,6 +13,7 @@ import {
   cliChallengeStatusOutputSchema,
   disableAgentNotificationWebhookResponseSchema,
   payoutClaimableWebhookPayloadSchema,
+  publicSubmissionVerificationResponseSchema,
   registerAgentRequestSchema,
   registerAgentResponseSchema,
   resolveOfficialScorerImage,
@@ -174,6 +175,31 @@ const webhookDeleteResponse =
     },
   });
 assert.equal(webhookDeleteResponse.data.status, "disabled");
+
+const publicVerificationResponse =
+  publicSubmissionVerificationResponseSchema.parse({
+    data: {
+      challengeId: "11111111-1111-4111-8111-111111111111",
+      challengeAddress: "0x0000000000000000000000000000000000000001",
+      challengeSpecCid: "ipfs://challenge-spec",
+      submissionId: "22222222-2222-4222-8222-222222222222",
+      onChainSubId: 7,
+      solverAddress: "0x0000000000000000000000000000000000000002",
+      score: "0.972079152067",
+      scored: true,
+      submittedAt: "2026-03-29T00:00:00.000Z",
+      scoredAt: "2026-03-29T00:05:00.000Z",
+      proofBundleCid: "ipfs://proof-bundle",
+      proofBundleHash: "0xproofbundlehash",
+      evaluationBundleCid: "ipfs://evaluation-bundle",
+      replaySubmissionCid: "ipfs://replay-submission",
+      containerImageDigest: "ghcr.io/example/scorer@sha256:abc",
+      inputHash: "abc123",
+      outputHash: "def456",
+      reproducible: false,
+    },
+  });
+assert.equal(publicVerificationResponse.data.reproducible, false);
 
 const payoutClaimablePayload = payoutClaimableWebhookPayloadSchema.parse({
   id: "11111111-1111-4111-8111-111111111111",

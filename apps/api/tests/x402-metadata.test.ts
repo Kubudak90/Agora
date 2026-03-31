@@ -31,13 +31,11 @@ test("x402 metadata reports canonical paid routes and supported alternates", () 
     "/api/challenges/by-address/:address",
   ]);
 
-  const verifyRoute = metadata.routes.find(
-    (route) => route.id === "verify-write",
+  assert.equal(
+    metadata.routes.some((route) => route.id === "verify-write"),
+    false,
+    "deprecated verification writes should not appear in x402 metadata",
   );
-  assert.ok(verifyRoute);
-  assert.equal(verifyRoute.path, "/api/verify");
-  assert.equal(verifyRoute.canonicalPath, "/api/verify");
-  assert.deepEqual(verifyRoute.aliasPaths, []);
 });
 
 test("x402 matches canonical and by-address challenge routes", () => {

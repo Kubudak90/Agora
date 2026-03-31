@@ -189,7 +189,7 @@ transaction only when the caller wallet is eligible.
 
 ### `agora verify-public <challengeId>`
 
-Re-run the scorer using only public API and IPFS artifacts. Read-only — does not write a verification row.
+Re-run the scorer using only public API and IPFS artifacts. Read-only — verifies the score and proof bundle locally without writing any verification record.
 
 ```bash
 agora verify-public ch-001 --sub <submission_uuid> --format json
@@ -201,7 +201,7 @@ agora verify-public ch-001 --sub <submission_uuid> --format json
 
 ### `agora verify <challengeId>`
 
-Re-run the scorer and write a verification row to the database. Requires DB access.
+Re-run the scorer inside a trusted operator environment and compare the replayed result against the stored score and proof bundle. Read-only — does not write a verification row. Requires DB access and the submission opening keys for sealed submissions.
 
 ```bash
 agora verify ch-001 --sub <submission_uuid> --format json
@@ -210,7 +210,6 @@ agora verify ch-001 --sub <submission_uuid> --format json
 | Flag | Type | Required | Description |
 |------|------|----------|-------------|
 | `--sub <submissionId>` | string | Yes | Submission UUID |
-| `--key <ref>` | string | No | Private key for verifier identity |
 
 ---
 

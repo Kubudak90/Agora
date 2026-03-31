@@ -1,12 +1,13 @@
 import { getOnChainSubmission } from "@agora/chain";
 import {
   challengeSpecSchema,
+  publicSubmissionVerificationResponseSchema,
   resolvePinnedChallengeExecutionFromSpec,
 } from "@agora/common";
 import { getJSON } from "@agora/ipfs";
 import {
-  executeScoringPipeline,
   resolveScoringSpecRuntimeConfigFromSpecCid,
+  verifyScoringReplay,
   wadToScore,
 } from "@agora/scorer";
 import { Command } from "commander";
@@ -19,27 +20,6 @@ import {
 } from "../lib/config-store";
 import { printJson, printSuccess, printWarning } from "../lib/output";
 import { createSpinner } from "../lib/spinner";
-
-type PublicSubmissionVerification = {
-  challengeId: string;
-  challengeAddress: string;
-  challengeSpecCid: string | null;
-  submissionId: string;
-  onChainSubId: number;
-  solverAddress: string;
-  score: string | null;
-  scored: boolean;
-  submittedAt: string;
-  scoredAt?: string | null;
-  proofBundleCid: string | null;
-  proofBundleHash: string | null;
-  evaluationBundleCid: string | null;
-  replaySubmissionCid: string | null;
-  containerImageDigest: string | null;
-  inputHash: string | null;
-  outputHash: string | null;
-  reproducible: boolean;
-};
 
 type PublicProofBundle = {
   inputHash: string;
@@ -62,10 +42,11 @@ export function buildVerifyPublicCommand() {
         applyConfigToEnv(config);
         requireConfigValues(config, ["api_url", "rpc_url"]);
 
-        const verification = await fetchApiJson<{
-          data: PublicSubmissionVerification;
-        }>(`/api/submissions/${opts.sub}/public`);
-        const payload = verification.data;
+        const verificationResponse =
+          publicSubmissionVerificationResponseSchema.parse(
+            await fetchApiJson(`/api/submissions/${opts.sub}/public`),
+          );
+        const payload = verificationResponse.data;
 
         if (payload.challengeId !== challengeId) {
           throw new Error(
@@ -158,7 +139,12 @@ export function buildVerifyPublicCommand() {
         );
         const execution =
           resolvePinnedChallengeExecutionFromSpec(challengeSpec);
-        const run = await executeScoringPipeline({
+        const verification = await verifyScoringReplay({
+          challengeId: payload.challengeId,
+          submissionId: payload.submissionId,
+          challengeSpecCid: payload.challengeSpecCid,
+          evaluationBundleCid: payload.evaluationBundleCid,
+          replaySubmissionCid: payload.replaySubmissionCid,
           image: proof.containerImageDigest,
           evaluationBundle: { cid: payload.evaluationBundleCid },
           mount: execution.mount,
@@ -167,31 +153,34 @@ export function buildVerifyPublicCommand() {
           evaluationContract: scoringSpecConfig.evaluationContract,
           metric: execution.metric,
           policies: scoringSpecConfig.policies,
-          strictPull: true,
+          env: scoringSpecConfig.env,
+          expected: {
+            score: onChainScore,
+            inputHash: payload.inputHash,
+            outputHash: payload.outputHash,
+            containerImageDigest: payload.containerImageDigest,
+          },
         });
-        if (!run.result.ok) {
-          runSpinner.fail("Public verification scorer rejected submission");
-          throw new Error(
-            run.result.error ??
-              "Public verification scorer rejected submission.",
-          );
-        }
         runSpinner.succeed("Public verification scoring finished");
 
-        const delta = Math.abs(run.result.score - onChainScore);
-        const matches = delta <= 0.001;
         const output = {
           challengeId: payload.challengeId,
           submissionId: payload.submissionId,
-          localScore: run.result.score,
+          localScore: verification.localScore,
           onChainScore,
-          delta,
-          match: matches,
+          delta: verification.delta,
+          match: verification.match,
+          scoreMatch: verification.scoreMatch,
+          inputHashMatch: verification.inputHashMatch,
+          outputHashMatch: verification.outputHashMatch,
+          containerImageDigestMatch: verification.containerImageDigestMatch,
+          inputHash: verification.proof.inputHash,
+          outputHash: verification.proof.outputHash,
           proofBundleCid: payload.proofBundleCid,
           replaySubmissionCid: payload.replaySubmissionCid,
           evaluationBundleCid: payload.evaluationBundleCid,
           challengeSpecCid: payload.challengeSpecCid,
-          containerImageDigest: proof.containerImageDigest,
+          containerImageDigest: verification.proof.containerImageDigest,
         };
 
         if (opts.format === "json") {
@@ -199,13 +188,13 @@ export function buildVerifyPublicCommand() {
           return;
         }
 
-        if (matches) {
+        if (verification.match) {
           printSuccess(
-            "MATCH: public verification score is within tolerance (<= 0.001)",
+            "MATCH: public verification replay matches score and proof expectations",
           );
         } else {
           printWarning(
-            "MISMATCH: public verification score differs by more than 0.001",
+            "MISMATCH: public verification replay diverged from the recorded proof or score",
           );
         }
         printJson(output);

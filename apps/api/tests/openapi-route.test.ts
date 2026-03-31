@@ -154,12 +154,18 @@ test("openapi document is served from well-known path", async () => {
 
   const verifyPath = body.paths["/api/verify"] as {
     post?: {
+      deprecated?: boolean;
       responses?: Record<string, unknown>;
     };
   };
   assert.ok(
-    "200" in (verifyPath.post?.responses ?? {}),
-    "verify should advertise the canonical success response",
+    "410" in (verifyPath.post?.responses ?? {}),
+    "verify should advertise that persisted writes are disabled",
+  );
+  assert.equal(
+    verifyPath.post?.deprecated,
+    true,
+    "verify should be marked deprecated in the OpenAPI document",
   );
 
   const authoringExecutionInput = body.components?.schemas

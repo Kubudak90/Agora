@@ -174,7 +174,7 @@ export async function oracleScore(
       output_hash: proof.outputHash,
       container_image_hash: proof.containerImageDigest,
       scorer_log: null,
-      reproducible: true,
+      reproducible: false,
     });
 
     // 6. Post score on-chain

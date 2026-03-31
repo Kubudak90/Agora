@@ -895,11 +895,15 @@ Public replay verification:
 agora verify-public <challenge_uuid> --sub <submission_uuid> --format json
 ```
 
-Internal/operator verification that records a verification row:
+Internal/operator replay verification for trusted environments:
 
 ```bash
 agora verify <challenge_uuid> --sub <submission_uuid> --format json
 ```
+
+`verify-public` is the normal audit path for public artifacts. `verify` is a
+read-only operator tool for sealed submissions and requires DB access plus the
+submission opening keys. Neither command records a verification row.
 
 ### 7. Finalize and claim
 

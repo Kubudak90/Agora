@@ -6,22 +6,17 @@ import {
   requireConfigValues,
 } from "../lib/config-store";
 import { printJson, printSuccess, printWarning } from "../lib/output";
-import { ensurePrivateKey } from "../lib/wallet";
 
 export function buildVerifyCommand() {
   const cmd = new Command("verify")
     .description(
-      "Re-run scorer and compare local score with stored on-chain score",
+      "Re-run scorer inside a trusted operator environment and compare local score with stored on-chain score",
     )
     .argument("<challengeId>", "Challenge id")
     .requiredOption("--sub <submissionId>", "Submission UUID")
-    .option("--key <ref>", "Private key reference for verifier identity")
     .option("--format <format>", "table or json", "table")
     .action(
-      async (
-        challengeId: string,
-        opts: { sub: string; key?: string; format: string },
-      ) => {
+      async (challengeId: string, opts: { sub: string; format: string }) => {
         const config = loadCliConfig();
         applyConfigToEnv(config);
         requireConfigValues(config, [
@@ -30,14 +25,9 @@ export function buildVerifyCommand() {
           "rpc_url",
         ]);
 
-        if (opts.key) {
-          ensurePrivateKey(opts.key);
-        }
-
         const output = await verifySubmission({
           challengeId,
           submissionId: opts.sub,
-          recordVerification: true,
         });
 
         if (opts.format === "json") {

@@ -2,6 +2,7 @@ export * from "./runner.js";
 export * from "./execution.js";
 export * from "./proof.js";
 export * from "./pipeline.js";
+export * from "./verification.js";
 export * from "./oracle-score.js";
 export * from "./sealed-submission.js";
 export {

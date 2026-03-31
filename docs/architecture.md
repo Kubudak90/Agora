@@ -758,7 +758,7 @@ erDiagram
 | `GET` | `/api/analytics` | — | — | Platform analytics with freshness/indexer status |
 | `GET` | `/api/pin-spec` | — | — | Pin-spec auth nonce |
 | `POST` | `/api/pin-spec` | Signed auth | — | Pin challenge spec to IPFS |
-| `POST` | `/api/verify` | Rate limit | Paid | Re-run scorer verification |
+| `POST` | `/api/verify` | — | — | Deprecated; persisted verification writes are disabled and the route returns `410` |
 
 ### Identity Domains
 

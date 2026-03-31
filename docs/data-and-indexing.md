@@ -295,7 +295,7 @@ erDiagram
 
 - **unmatched_submissions** — Operational reconciliation backlog for on-chain submissions that arrived before their matching `submission_intents` row was visible. Rows store `(challenge_id, on_chain_sub_id)` plus the observed `(solver_address, result_hash, tx_hash)`, whether the submission had already been scored on-chain, and first/last seen timestamps. These rows are retryable backlog, not scoreable submissions. Successful projection deletes the unmatched row.
 
-- **proof_bundles** — Created during scoring. Links a submission to its proof CID and reproducibility check. Fields include `input_hash`, `output_hash`, and `container_image_hash` for full audit trail. `reproducible` indicates whether independent re-runs match. `replaySubmissionCid` may point to a plaintext replay artifact once scoring begins, which is why public verification stays locked while the challenge is open.
+- **proof_bundles** — Created during scoring. Links a submission to its proof CID and replay evidence. Fields include `input_hash`, `output_hash`, and `container_image_hash` for full audit trail. `reproducible` is reserved for a trusted replay-verification owner; scoring itself must not set it `true`. `replaySubmissionCid` may point to a plaintext replay artifact once scoring begins, which is why public verification stays locked while the challenge is open.
 
 - **challenge_payouts** — Projected from `PayoutAllocated` events. Primary key is `(challenge_id, solver_address, rank)`. Canonical source for leaderboard rankings and solver earnings. `claimed_at` and `claim_tx_hash` are updated when the `Claimed` event is indexed.
 
@@ -310,7 +310,7 @@ erDiagram
 - **authoring_events** and **submission_events** — Append-only internal operator ledgers for direct-agent interaction debugging. They store stable `trace_id`, client metadata, refs, and safe error payloads. `/api/internal/runs*` is derived from these ledgers by `trace_id`; Agora does not maintain a second mutable `agent_runs` table.
 - **challenges.source_* columns** — Optional attribution copied from the published challenge spec. These fields preserve originating source provenance and source agent handle for reporting, but they are never the canonical ownership or leaderboard key.
 
-- **verifications** — Records independent re-runs of the scorer. Links a proof_bundle to a verifier address, the computed score, whether it matches the original, and an optional log CID. Created by `agora verify`. `agora verify-public` is read-only and does not insert verification rows.
+- **verifications** — Historical/reserved schema for persisted replay attestations. Active verification surfaces are currently read-only: `agora verify` and `agora verify-public` re-run the scorer locally and do not insert verification rows.
 
 - **indexer_cursors** — Operational table tracking the last processed block number per cursor key. Used by the indexer to resume from the correct position after restart.
 

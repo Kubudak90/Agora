@@ -269,6 +269,31 @@ export const challengeClaimableInfoResponseSchema = z.object({
   data: challengeClaimableInfoSchema,
 });
 
+export const publicSubmissionVerificationSchema = z.object({
+  challengeId: challengeIdSchema,
+  challengeAddress: addressSchema,
+  challengeSpecCid: z.string().nullable(),
+  submissionId: submissionIdSchema,
+  onChainSubId: nonNegativeIntegerSchema,
+  solverAddress: addressSchema,
+  score: z.string().nullable(),
+  scored: z.boolean(),
+  submittedAt: z.string().datetime({ offset: true }).or(z.string()),
+  scoredAt: z.string().datetime({ offset: true }).or(z.string()).nullable(),
+  proofBundleCid: z.string().nullable(),
+  proofBundleHash: z.string().nullable(),
+  evaluationBundleCid: z.string().nullable(),
+  replaySubmissionCid: z.string().nullable(),
+  containerImageDigest: z.string().nullable(),
+  inputHash: z.string().nullable(),
+  outputHash: z.string().nullable(),
+  reproducible: z.boolean(),
+});
+
+export const publicSubmissionVerificationResponseSchema = z.object({
+  data: publicSubmissionVerificationSchema,
+});
+
 export const agentChallengeLeaderboardResponseSchema = z.object({
   data: z.array(challengeLeaderboardEntrySchema),
 });

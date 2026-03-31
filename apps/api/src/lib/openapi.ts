@@ -92,38 +92,18 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
       },
       "/api/verify": {
         post: {
-          operationId: "createVerification",
+          operationId: "createVerificationDeprecated",
           summary:
-            "Record a wallet-authenticated verification once public replay is unlocked",
-          security: [{ sessionCookieAuth: [] }],
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: {
-                  type: "object",
-                  properties: {
-                    submissionId: uuidSchema(),
-                    computedScore: { type: "number" },
-                    matchesOriginal: { type: "boolean" },
-                    logCid: { type: "string" },
-                  },
-                  required: [
-                    "submissionId",
-                    "computedScore",
-                    "matchesOriginal",
-                  ],
-                },
-              },
-            },
-          },
+            "Deprecated verification write endpoint. Use local read-only replay verification instead.",
+          deprecated: true,
           responses: {
-            "200": {
-              description: "Verification recorded.",
+            "410": {
+              description:
+                "Verification writes are disabled. Use `agora verify-public` or `agora verify` instead.",
               content: {
                 "application/json": {
                   schema: {
-                    $ref: "#/components/schemas/VerificationResponse",
+                    $ref: "#/components/schemas/ErrorResponse",
                   },
                 },
               },
@@ -2617,34 +2597,6 @@ export function buildOpenApiDocument(apiBaseUrl?: string) {
           properties: {
             data: {
               $ref: "#/components/schemas/AuthoringArtifact",
-            },
-          },
-          required: ["data"],
-        },
-        VerificationRecord: {
-          type: "object",
-          properties: {
-            id: uuidSchema(),
-            proof_bundle_id: uuidSchema(),
-            verifier_address: addressSchema(),
-            computed_score: { type: "number" },
-            matches_original: { type: "boolean" },
-            log_cid: { type: "string", nullable: true },
-          },
-          required: [
-            "id",
-            "proof_bundle_id",
-            "verifier_address",
-            "computed_score",
-            "matches_original",
-            "log_cid",
-          ],
-        },
-        VerificationResponse: {
-          type: "object",
-          properties: {
-            data: {
-              $ref: "#/components/schemas/VerificationRecord",
             },
           },
           required: ["data"],
