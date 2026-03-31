@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AGORA_RUNTIME_SCHEMA_CONTRACT } from "@agora/db";
 import { createApp } from "../src/app.js";
 
 function createRuntimeReadiness(input?: {
@@ -39,10 +40,8 @@ function createRuntimeReadiness(input?: {
         ok: databaseSchemaOk,
         contract: input?.contract ?? {
           ok: databaseSchemaOk,
-          expected: "agora-runtime:2026-03-27:agent-authoring-v1",
-          actual: databaseSchemaOk
-            ? "agora-runtime:2026-03-27:agent-authoring-v1"
-            : null,
+          expected: AGORA_RUNTIME_SCHEMA_CONTRACT,
+          actual: databaseSchemaOk ? AGORA_RUNTIME_SCHEMA_CONTRACT : null,
         },
         failures: databaseFailures,
       },
@@ -136,7 +135,7 @@ test("api health returns 503 when runtime schema readiness fails", async () => {
         databaseSchemaOk: false,
         contract: {
           ok: false,
-          expected: "agora-runtime:2026-03-27:agent-authoring-v1",
+          expected: AGORA_RUNTIME_SCHEMA_CONTRACT,
           actual: "agora-runtime:2026-03-20:web-authoring-v0",
         },
         databaseFailures: [

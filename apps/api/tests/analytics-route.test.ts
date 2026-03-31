@@ -78,6 +78,16 @@ test("analytics route reads projections with the service client", async () => {
       lagBlocks: 0,
       indexedHead: 1,
       finalizedHead: 1,
+      unmatchedSubmissions: {
+        total: 0,
+        stale: 0,
+        staleThresholdMinutes: 5,
+      },
+      eventFailures: {
+        total: 0,
+        stale: 0,
+        staleThresholdMinutes: 5,
+      },
       checkedAt: "2026-03-14T00:00:00.000Z",
     }),
     now: () => Date.parse("2026-03-14T00:00:00.000Z"),

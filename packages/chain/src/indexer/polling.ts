@@ -103,6 +103,14 @@ export function clearRetryableEvent(key: string) {
   retryEventState.delete(key);
 }
 
+export function getRetryableEventDelayMs(key: string, now = Date.now()) {
+  const state = retryEventState.get(key);
+  if (!state) {
+    return null;
+  }
+  return state.nextAttemptAt > now ? state.nextAttemptAt - now : 0;
+}
+
 export function getDueReplayBlock(now: number): bigint | null {
   let minBlock: bigint | null = null;
   for (const state of retryEventState.values()) {

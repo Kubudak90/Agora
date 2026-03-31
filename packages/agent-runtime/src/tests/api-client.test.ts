@@ -583,6 +583,16 @@ test("indexer health endpoint exposes runtime discovery values", async () => {
           factoryAddress: "0x0000000000000000000000000000000000000002",
           usdcAddress: "0x0000000000000000000000000000000000000003",
         },
+        unmatchedSubmissions: {
+          total: 0,
+          stale: 0,
+          staleThresholdMinutes: 5,
+        },
+        eventFailures: {
+          total: 0,
+          stale: 0,
+          staleThresholdMinutes: 5,
+        },
         checkedAt: "2026-03-16T00:00:00.000Z",
       }),
       { status: 200, headers: { "content-type": "application/json" } },

@@ -1,10 +1,16 @@
-import { isEventIndexed, markEventIndexed } from "@agora/db";
+import {
+  clearIndexerEventFailure,
+  isEventIndexed,
+  markEventIndexed,
+  upsertIndexerEventFailure,
+} from "@agora/db";
 import type { getSubmissionByChainId } from "@agora/db";
 import type { getOnChainSubmission } from "../challenge.js";
 import { indexerLogger } from "../observability.js";
 import {
   type IndexerPollingConfig,
   clearRetryableEvent,
+  getRetryableEventDelayMs,
   isRetryableError,
   onRetryableEvent,
   retryKey,
@@ -29,6 +35,51 @@ import {
   handleSubmittedEvent,
   type projectOnChainSubmissionFromRegistration,
 } from "./submissions.js";
+
+function updateChallengeReplayTarget(input: {
+  challengeCursorKey: string;
+  challengePersistTargets: Map<string, bigint>;
+  blockNumber: bigint;
+  challengeFromBlock: bigint;
+  pollingConfig?: IndexerPollingConfig;
+}) {
+  const currentTarget = input.challengePersistTargets.get(
+    input.challengeCursorKey,
+  );
+  const fallbackTarget = rewindStartBlock(
+    input.blockNumber ?? input.challengeFromBlock,
+    input.pollingConfig,
+  );
+  const safeTarget =
+    currentTarget === undefined
+      ? fallbackTarget
+      : currentTarget < fallbackTarget
+        ? currentTarget
+        : fallbackTarget;
+  input.challengePersistTargets.set(input.challengeCursorKey, safeTarget);
+}
+
+async function recordChallengeEventFailure(input: {
+  db: DbClient;
+  challengeId: string;
+  challengeCursorKey: string;
+  log: ParsedLog;
+  txHash: string;
+  logIndex: number;
+  error: unknown;
+}) {
+  await upsertIndexerEventFailure(input.db, {
+    scope: "challenge",
+    cursor_key: input.challengeCursorKey,
+    challenge_id: input.challengeId,
+    tx_hash: input.txHash,
+    log_index: input.logIndex,
+    event_name: input.log.eventName ?? "unknown",
+    block_number: Number(input.log.blockNumber ?? 0),
+    last_error:
+      input.error instanceof Error ? input.error.message : String(input.error),
+  });
+}
 
 export async function processChallengeLog(input: {
   db: DbClient;
@@ -62,10 +113,24 @@ export async function processChallengeLog(input: {
   if (!log.eventName || !log.transactionHash) {
     return { needsRepair: false };
   }
+
   const txHash = log.transactionHash;
   const logIndex = Number(log.logIndex ?? 0);
+  const eventKey = retryKey(txHash, logIndex);
   const already = await isEventIndexed(db, txHash, logIndex);
   if (already) {
+    return { needsRepair: false };
+  }
+
+  const retryDelayMs = getRetryableEventDelayMs(eventKey);
+  if (retryDelayMs && retryDelayMs > 0) {
+    updateChallengeReplayTarget({
+      challengeCursorKey,
+      challengePersistTargets,
+      blockNumber: log.blockNumber ?? fromBlock,
+      challengeFromBlock,
+      pollingConfig,
+    });
     return { needsRepair: false };
   }
 
@@ -188,28 +253,33 @@ export async function processChallengeLog(input: {
       Number(log.blockNumber ?? 0),
       log.blockHash ?? null,
     );
-    clearRetryableEvent(retryKey(txHash, logIndex));
+    clearRetryableEvent(eventKey);
+    await clearIndexerEventFailure(db, txHash, logIndex);
     return { needsRepair };
   } catch (error) {
+    updateChallengeReplayTarget({
+      challengeCursorKey,
+      challengePersistTargets,
+      blockNumber: log.blockNumber ?? fromBlock,
+      challengeFromBlock,
+      pollingConfig,
+    });
+    await recordChallengeEventFailure({
+      db,
+      challengeId: challenge.id,
+      challengeCursorKey,
+      log,
+      txHash,
+      logIndex,
+      error,
+    });
+
     if (isRetryableError(error)) {
-      const key = retryKey(txHash, logIndex);
       const retry = onRetryableEvent(
-        key,
+        eventKey,
         log.blockNumber ?? fromBlock,
         pollingConfig,
       );
-      const currentTarget = challengePersistTargets.get(challengeCursorKey);
-      const fallbackTarget = rewindStartBlock(
-        log.blockNumber ?? challengeFromBlock,
-        pollingConfig,
-      );
-      const safeTarget =
-        currentTarget === undefined
-          ? fallbackTarget
-          : currentTarget < fallbackTarget
-            ? currentTarget
-            : fallbackTarget;
-      challengePersistTargets.set(challengeCursorKey, safeTarget);
       if (!retry.shouldRetryNow) {
         return { needsRepair: false };
       }
@@ -224,13 +294,9 @@ export async function processChallengeLog(input: {
             logIndex,
             attempts: retry.attempts,
           },
-          "Retryable challenge event exhausted max attempts",
+          "Retryable challenge event exhausted max attempts and is now waiting for operator repair",
         );
-        throw new Error(
-          `Retryable challenge event exhausted max attempts for ${log.eventName} (${txHash}:${logIndex}). Last error: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
+        return { needsRepair: false };
       }
       indexerLogger.warn(
         {
@@ -248,9 +314,10 @@ export async function processChallengeLog(input: {
       );
       return { needsRepair: false };
     }
+
     indexerLogger.error(
       {
-        event: "indexer.challenge_event.invalid",
+        event: "indexer.challenge_event.stuck",
         challengeId: challenge.id,
         challengeAddress,
         eventName: log.eventName,
@@ -258,17 +325,8 @@ export async function processChallengeLog(input: {
         logIndex,
         error: error instanceof Error ? error.message : String(error),
       },
-      "Failed to process challenge event",
+      "Failed to process challenge event; keeping the cursor behind the event for replay",
     );
-    await markEventIndexed(
-      db,
-      txHash,
-      logIndex,
-      `${log.eventName}:invalid`,
-      Number(log.blockNumber ?? 0),
-      log.blockHash ?? null,
-    );
-    clearRetryableEvent(retryKey(txHash, logIndex));
     return { needsRepair: false };
   }
 }

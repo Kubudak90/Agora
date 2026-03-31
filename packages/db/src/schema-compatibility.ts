@@ -3,7 +3,7 @@ import type { AgoraDbClient } from "./index";
 export const BASELINE_SCHEMA_NEXT_STEP =
   "Reset the Supabase schema, apply packages/db/supabase/migrations/001_baseline.sql, reload the PostgREST schema cache, then restart the affected services.";
 export const AGORA_RUNTIME_SCHEMA_CONTRACT =
-  "agora-runtime:2026-03-30:agent-public-identity-v1";
+  "agora-runtime:2026-03-31:indexer-hardening-v1";
 export const AGORA_RUNTIME_SCHEMA_CONTRACT_RPC = "agora_runtime_contract";
 
 export interface RuntimeSchemaCheck {
@@ -190,6 +190,21 @@ export const REQUIRED_RUNTIME_SCHEMA_CHECKS: RuntimeSchemaCheck[] = [
     table: "worker_runtime_control",
     operation: "select",
     select: "worker_type,active_runtime_version",
+    nextStep: BASELINE_SCHEMA_NEXT_STEP,
+  },
+  {
+    id: "indexer_runtime_state_table",
+    table: "indexer_runtime_state",
+    operation: "select",
+    select: "lease_key,holder_id,expires_at,updated_at",
+    nextStep: BASELINE_SCHEMA_NEXT_STEP,
+  },
+  {
+    id: "indexer_event_failures_table",
+    table: "indexer_event_failures",
+    operation: "select",
+    select:
+      "tx_hash,log_index,scope,cursor_key,challenge_id,event_name,block_number,attempts,last_error,first_seen_at,last_seen_at",
     nextStep: BASELINE_SCHEMA_NEXT_STEP,
   },
   {

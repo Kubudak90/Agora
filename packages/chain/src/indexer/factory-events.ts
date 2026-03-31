@@ -1,23 +1,43 @@
 import type { AgoraConfig } from "@agora/common";
+import { buildFactoryCursorKey } from "@agora/common";
 import {
-  isEventIndexed,
+  clearIndexerEventFailure,
   getChallengeByTxHash,
+  isEventIndexed,
   markEventIndexed,
+  upsertIndexerEventFailure,
 } from "@agora/db";
 import { indexerLogger } from "../observability.js";
 import {
   type IndexerPollingConfig,
   RetryableIndexerEventError,
   clearRetryableEvent,
+  getRetryableEventDelayMs,
   isRetryableError,
   onRetryableEvent,
   retryKey,
 } from "./polling.js";
-import {
-  type DbClient,
-  type ParsedLog,
-  type PublicClient,
-} from "./shared.js";
+import type { DbClient, ParsedLog, PublicClient } from "./shared.js";
+
+async function recordFactoryEventFailure(input: {
+  db: DbClient;
+  cursorKey: string;
+  log: ParsedLog;
+  txHash: string;
+  logIndex: number;
+  error: unknown;
+}) {
+  await upsertIndexerEventFailure(input.db, {
+    scope: "factory",
+    cursor_key: input.cursorKey,
+    tx_hash: input.txHash,
+    log_index: input.logIndex,
+    event_name: input.log.eventName ?? "unknown",
+    block_number: Number(input.log.blockNumber ?? 0),
+    last_error:
+      input.error instanceof Error ? input.error.message : String(input.error),
+  });
+}
 
 export async function processFactoryLog(input: {
   db: DbClient;
@@ -27,12 +47,23 @@ export async function processFactoryLog(input: {
   log: ParsedLog;
   fromBlock: bigint;
 }) {
-  const { db, pollingConfig, log, fromBlock } = input;
+  const { db, pollingConfig, log, fromBlock, config } = input;
   if (!log.eventName || !log.transactionHash) return;
+
   const txHash = log.transactionHash;
   const logIndex = Number(log.logIndex ?? 0);
+  const eventKey = retryKey(txHash, logIndex);
+  const cursorKey = buildFactoryCursorKey(
+    config.AGORA_CHAIN_ID,
+    config.AGORA_FACTORY_ADDRESS,
+  );
   const already = await isEventIndexed(db, txHash, logIndex);
   if (already) return;
+
+  const retryDelayMs = getRetryableEventDelayMs(eventKey);
+  if (retryDelayMs && retryDelayMs > 0) {
+    return;
+  }
 
   try {
     if (log.eventName === "ChallengeCreated") {
@@ -52,12 +83,21 @@ export async function processFactoryLog(input: {
       Number(log.blockNumber ?? 0),
       log.blockHash ?? null,
     );
-    clearRetryableEvent(retryKey(txHash, logIndex));
+    clearRetryableEvent(eventKey);
+    await clearIndexerEventFailure(db, txHash, logIndex);
   } catch (error) {
+    await recordFactoryEventFailure({
+      db,
+      cursorKey,
+      log,
+      txHash,
+      logIndex,
+      error,
+    });
+
     if (isRetryableError(error)) {
-      const key = retryKey(txHash, logIndex);
       const retry = onRetryableEvent(
-        key,
+        eventKey,
         log.blockNumber ?? fromBlock,
         pollingConfig,
       );
@@ -95,24 +135,17 @@ export async function processFactoryLog(input: {
       );
       return;
     }
+
     indexerLogger.error(
       {
-        event: "indexer.factory_event.invalid",
+        event: "indexer.factory_event.stuck",
         eventName: log.eventName,
         txHash,
         logIndex,
         error: error instanceof Error ? error.message : String(error),
       },
-      "Failed to process factory event",
+      "Failed to process factory event; keeping the global cursor behind the event for replay",
     );
-    await markEventIndexed(
-      db,
-      txHash,
-      logIndex,
-      `${log.eventName}:invalid`,
-      Number(log.blockNumber ?? 0),
-      log.blockHash ?? null,
-    );
-    clearRetryableEvent(retryKey(txHash, logIndex));
+    throw error;
   }
 }

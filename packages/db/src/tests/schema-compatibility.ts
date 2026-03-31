@@ -211,6 +211,19 @@ const checks: RuntimeSchemaCheck[] = [
     nextStep: "apply migration",
   },
   {
+    id: "indexer_runtime_state_table",
+    table: "indexer_runtime_state",
+    select: "lease_key,holder_id,expires_at,updated_at",
+    nextStep: "apply migration",
+  },
+  {
+    id: "indexer_event_failures_table",
+    table: "indexer_event_failures",
+    select:
+      "tx_hash,log_index,scope,cursor_key,challenge_id,event_name,block_number,attempts,last_error,first_seen_at,last_seen_at",
+    nextStep: "apply migration",
+  },
+  {
     id: "authoring_sessions_table",
     table: "authoring_sessions",
     select:
@@ -383,6 +396,25 @@ assert.equal(
 assert.equal(
   REQUIRED_RUNTIME_SCHEMA_CHECKS.some(
     (check) =>
+      check.id === "indexer_runtime_state_table" &&
+      check.select === "lease_key,holder_id,expires_at,updated_at",
+  ),
+  true,
+  "runtime schema checks should guard the indexer runtime lease table",
+);
+assert.equal(
+  REQUIRED_RUNTIME_SCHEMA_CHECKS.some(
+    (check) =>
+      check.id === "indexer_event_failures_table" &&
+      check.select ===
+        "tx_hash,log_index,scope,cursor_key,challenge_id,event_name,block_number,attempts,last_error,first_seen_at,last_seen_at",
+  ),
+  true,
+  "runtime schema checks should guard the indexer event failures table",
+);
+assert.equal(
+  REQUIRED_RUNTIME_SCHEMA_CHECKS.some(
+    (check) =>
       check.id === "authoring_sessions_table" &&
       check.select?.startsWith("trace_id,state,intent_json"),
   ),
@@ -451,6 +483,33 @@ assert.equal(
   ),
   true,
   "baseline migration must define the notification claim function",
+);
+assert.equal(
+  baselineMigration.includes(
+    "create or replace function claim_indexer_runtime_lease(",
+  ),
+  true,
+  "baseline migration must define the indexer lease claim function",
+);
+assertBaselineTableContainsColumn(
+  baselineMigration,
+  "submissions",
+  "constraint submissions_scored_has_score_check",
+);
+assertBaselineTableContainsColumn(
+  baselineMigration,
+  "submissions",
+  "constraint submissions_scored_has_scored_at_check",
+);
+assertBaselineTableContainsColumn(
+  baselineMigration,
+  "indexer_runtime_state",
+  "lease_key text primary key,",
+);
+assertBaselineTableContainsColumn(
+  baselineMigration,
+  "indexer_event_failures",
+  "scope text not null,",
 );
 assertBaselineTableContainsColumn(
   baselineMigration,

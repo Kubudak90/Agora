@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import {
   buildFactoryCursorKey,
@@ -12,6 +13,7 @@ import AgoraFactoryAbiJson from "@agora/common/abi/AgoraFactory.json" with {
   type: "json",
 };
 import {
+  claimIndexerRuntimeLease,
   createSupabaseClient,
   getIndexerCursor,
   listChallengesForIndexing,
@@ -24,6 +26,7 @@ import { processChallengeLog } from "./indexer/challenge-events.js";
 import {
   loadChallengeCursor,
   persistChallengeCursors,
+  rewindChallengeCursorsForReorg,
 } from "./indexer/cursors.js";
 import { processFactoryLog } from "./indexer/factory-events.js";
 import {
@@ -46,6 +49,7 @@ const AgoraFactoryAbi = AgoraFactoryAbiJson as unknown as Abi;
 const AgoraChallengeAbi = AgoraChallengeAbiJson as unknown as Abi;
 const INDEXER_SCHEMA_RECHECK_MS = 30_000;
 export const INDEXER_SCHEMA_MISMATCH_EXIT_AFTER_CHECKS = 10;
+const INDEXER_LEASE_TTL_MS = 120_000;
 
 export function shouldExitForIndexerSchemaMismatch(
   consecutiveMismatchChecks: number,
@@ -93,6 +97,8 @@ export async function runIndexer() {
     chainId,
     factoryAddress,
   );
+  const leaseKey = `indexer:${chainId}:${factoryAddress.toLowerCase()}`;
+  const leaseHolderId = `${process.pid}:${randomUUID()}`;
 
   const { data: lastBlock, error: lastBlockError } = await db
     .from("indexed_events")
@@ -120,6 +126,7 @@ export async function runIndexer() {
         : envStartBlock);
 
   let pollCount = 0;
+  let leaseWaitCount = 0;
   let lastSchemaCheckAt = Date.now();
   let consecutiveSchemaMismatchChecks = 0;
 
@@ -133,6 +140,28 @@ export async function runIndexer() {
 
   while (true) {
     try {
+      const leaseAcquired = await claimIndexerRuntimeLease(db, {
+        leaseKey,
+        holderId: leaseHolderId,
+        expiresAtIso: new Date(Date.now() + INDEXER_LEASE_TTL_MS).toISOString(),
+      });
+      if (!leaseAcquired) {
+        leaseWaitCount += 1;
+        if (leaseWaitCount === 1 || leaseWaitCount % 10 === 0) {
+          indexerLogger.info(
+            {
+              event: "indexer.lease_waiting",
+              leaseKey,
+              leaseWaitCount,
+            },
+            "Indexer lease is held by another runtime; waiting for the active writer",
+          );
+        }
+        await sleep(POLL_INTERVAL_MS);
+        continue;
+      }
+      leaseWaitCount = 0;
+
       const now = Date.now();
       if (now - lastSchemaCheckAt >= INDEXER_SCHEMA_RECHECK_MS) {
         const schemaStatus = await readRuntimeDatabaseSchemaStatus(db);
@@ -195,6 +224,11 @@ export async function runIndexer() {
         );
         fromBlock = toBlock > BigInt(0) ? toBlock : BigInt(0);
         await setIndexerCursor(db, cursorKey, fromBlock);
+        await rewindChallengeCursorsForReorg({
+          db,
+          chainId,
+          rewindBlock: fromBlock,
+        });
       }
 
       if (toBlock < fromBlock) {

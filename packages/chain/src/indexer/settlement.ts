@@ -45,6 +45,13 @@ type CanonicalChallengePayoutRow = {
   claim_tx_hash: string | null;
 };
 
+export function shouldPreserveProjectedPayouts(input: {
+  existingRows: CanonicalChallengePayoutRow[];
+  canonicalRows: CanonicalChallengePayoutRow[];
+}) {
+  return input.existingRows.length > 0 && input.canonicalRows.length === 0;
+}
+
 async function blockTimestampIso(
   publicClient: PublicClient,
   blockNumber: bigint | null,
@@ -296,11 +303,28 @@ async function repairChallengeSettlementFromLogs(input: {
   }
 
   if (payoutsNeedRepair) {
-    await replaceChallengePayouts(
-      db,
-      challenge.id,
-      canonicalSettlement.payoutRows,
-    );
+    if (
+      shouldPreserveProjectedPayouts({
+        existingRows: existingPayoutRows,
+        canonicalRows: canonicalSettlement.payoutRows,
+      })
+    ) {
+      indexerLogger.warn(
+        {
+          event: "indexer.challenge_payout_repair_skipped",
+          challengeId: challenge.id,
+          existingPayoutCount: existingPayoutRows.length,
+          canonicalPayoutCount: canonicalSettlement.payoutRows.length,
+        },
+        "Skipping payout replacement because the canonical rebuild returned no payouts while projected payouts already exist",
+      );
+    } else {
+      await replaceChallengePayouts(
+        db,
+        challenge.id,
+        canonicalSettlement.payoutRows,
+      );
+    }
   }
 
   await syncChallengeClaimableNotifications({
@@ -313,6 +337,20 @@ export async function resetProjectedSettlement(
   db: DbClient,
   challengeId: string,
 ) {
+  const existingPayoutRows = await listExistingChallengePayoutRows(
+    db,
+    challengeId,
+  );
+  if (existingPayoutRows.length > 0) {
+    indexerLogger.warn(
+      {
+        event: "indexer.challenge_payouts_cleared",
+        challengeId,
+        payoutCount: existingPayoutRows.length,
+      },
+      "Clearing projected challenge payouts because the challenge is no longer finalized",
+    );
+  }
   await clearChallengeSettlement(db, challengeId);
   await replaceChallengePayouts(db, challengeId, []);
 }

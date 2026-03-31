@@ -35,3 +35,24 @@ export async function setIndexerCursor(
     throw new Error(`Failed to persist indexer cursor: ${error.message}`);
   }
 }
+
+export async function listIndexerCursorsByPrefix(
+  db: AgoraDbClient,
+  cursorKeyPrefix: string,
+) {
+  const { data, error } = await db
+    .from("indexer_cursors")
+    .select("cursor_key, block_number, updated_at")
+    .like("cursor_key", `${cursorKeyPrefix}%`)
+    .order("cursor_key", { ascending: true });
+
+  if (error) {
+    throw new Error(`Failed to list indexer cursors: ${error.message}`);
+  }
+
+  return (data ?? []).map((row) => ({
+    cursor_key: String(row.cursor_key),
+    block_number: BigInt(String(row.block_number)),
+    updated_at: row.updated_at ? String(row.updated_at) : null,
+  }));
+}

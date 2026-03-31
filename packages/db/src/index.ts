@@ -29,6 +29,7 @@ export * from "./queries/submissions.js";
 export * from "./queries/scores.js";
 export * from "./queries/indexed-events.js";
 export * from "./queries/indexer-cursors.js";
+export * from "./queries/indexer-runtime.js";
 export * from "./queries/proofs.js";
 export * from "./queries/payouts.js";
 export * from "./queries/score-jobs.js";

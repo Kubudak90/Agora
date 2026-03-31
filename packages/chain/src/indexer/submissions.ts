@@ -356,37 +356,69 @@ export async function reprojectChallengeSubmissions(input: {
   db: DbClient;
   challenge: ChallengeListRow;
   blockNumber: bigint;
+  getChallengeSubmissionCountImpl?: typeof getChallengeSubmissionCount;
+  getOnChainSubmissionImpl?: typeof getOnChainSubmission;
+  getSubmissionByChainIdImpl?: typeof getSubmissionByChainId;
+  deleteSubmissionsFromOnChainSubIdImpl?: typeof deleteSubmissionsFromOnChainSubId;
+  projectOnChainSubmissionFromRegistrationImpl?: typeof projectOnChainSubmissionFromRegistration;
 }) {
   const challengeAddress = input.challenge.contract_address as `0x${string}`;
-  const submissionCount = await getChallengeSubmissionCount(
+  const getSubmissionCountForReprojection =
+    input.getChallengeSubmissionCountImpl ?? getChallengeSubmissionCount;
+  const getOnChainSubmissionForReprojection =
+    input.getOnChainSubmissionImpl ?? getOnChainSubmission;
+  const getSubmissionByChainIdForReprojection =
+    input.getSubmissionByChainIdImpl ?? getSubmissionByChainId;
+  const deleteSubmissionsForReprojection =
+    input.deleteSubmissionsFromOnChainSubIdImpl ??
+    deleteSubmissionsFromOnChainSubId;
+  const projectSubmissionForReprojection =
+    input.projectOnChainSubmissionFromRegistrationImpl ??
+    projectOnChainSubmissionFromRegistration;
+
+  const submissionCount = await getSubmissionCountForReprojection(
     challengeAddress,
     input.blockNumber,
   );
 
-  await deleteSubmissionsFromOnChainSubId(
+  const collectedSubmissions: Array<{
+    onChainSubmissionId: number;
+    onChainSubmission: Awaited<ReturnType<typeof getOnChainSubmission>>;
+    existingSubmission: SubmissionRow;
+  }> = [];
+
+  for (let subIndex = 0; subIndex < Number(submissionCount); subIndex++) {
+    const submission = await getOnChainSubmissionForReprojection(
+      challengeAddress,
+      BigInt(subIndex),
+      input.blockNumber,
+    );
+    const existingSubmission = await getSubmissionByChainIdForReprojection(
+      input.db,
+      input.challenge.id,
+      subIndex,
+    );
+    collectedSubmissions.push({
+      onChainSubmissionId: subIndex,
+      onChainSubmission: submission,
+      existingSubmission,
+    });
+  }
+
+  await deleteSubmissionsForReprojection(
     input.db,
     input.challenge.id,
     Number(submissionCount),
   );
 
-  for (let subIndex = 0; subIndex < Number(submissionCount); subIndex++) {
-    const submission = await getOnChainSubmission(
-      challengeAddress,
-      BigInt(subIndex),
-      input.blockNumber,
-    );
-    const existingSubmission = await getSubmissionByChainId(
-      input.db,
-      input.challenge.id,
-      subIndex,
-    );
-    await projectOnChainSubmissionFromRegistration({
+  for (const collectedSubmission of collectedSubmissions) {
+    await projectSubmissionForReprojection({
       db: input.db,
       challenge: input.challenge,
-      onChainSubmissionId: subIndex,
-      onChainSubmission: submission,
+      onChainSubmissionId: collectedSubmission.onChainSubmissionId,
+      onChainSubmission: collectedSubmission.onChainSubmission,
       txHash: input.challenge.tx_hash,
-      existingSubmission,
+      existingSubmission: collectedSubmission.existingSubmission,
     });
   }
 }

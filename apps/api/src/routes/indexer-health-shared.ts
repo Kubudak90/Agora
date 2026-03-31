@@ -7,7 +7,11 @@ import {
   loadConfig,
   readIndexerHealthRuntimeConfig,
 } from "@agora/common";
-import { countUnmatchedSubmissions, createSupabaseClient } from "@agora/db";
+import {
+  countIndexerEventFailures,
+  countUnmatchedSubmissions,
+  createSupabaseClient,
+} from "@agora/db";
 
 export type IndexerLagStatus =
   | "ok"
@@ -44,6 +48,11 @@ export interface IndexerHealthSnapshot {
     message: string | null;
   };
   unmatchedSubmissions: {
+    total: number;
+    stale: number;
+    staleThresholdMinutes: number;
+  };
+  eventFailures: {
     total: number;
     stale: number;
     staleThresholdMinutes: number;
@@ -106,6 +115,11 @@ export function buildIndexerHealthSnapshot(input: {
     stale: number;
     staleThresholdMinutes: number;
   };
+  eventFailures?: {
+    total: number;
+    stale: number;
+    staleThresholdMinutes: number;
+  };
   nowMs?: number;
 }): IndexerHealthSnapshot {
   const finalizedHead = Math.max(
@@ -141,7 +155,9 @@ export function buildIndexerHealthSnapshot(input: {
   let status = toLagStatus(lagBlocks, input.indexedHead !== null);
   if (
     (status === "ok" || status === "empty") &&
-    (hasAlternateActiveFactory || (input.unmatchedSubmissions?.stale ?? 0) > 0)
+    (hasAlternateActiveFactory ||
+      (input.unmatchedSubmissions?.stale ?? 0) > 0 ||
+      (input.eventFailures?.stale ?? 0) > 0)
   ) {
     status = "warning";
   }
@@ -170,6 +186,11 @@ export function buildIndexerHealthSnapshot(input: {
       message: mismatchMessage,
     },
     unmatchedSubmissions: input.unmatchedSubmissions ?? {
+      total: 0,
+      stale: 0,
+      staleThresholdMinutes: 5,
+    },
+    eventFailures: input.eventFailures ?? {
       total: 0,
       stale: 0,
       staleThresholdMinutes: 5,
@@ -209,6 +230,8 @@ export async function readIndexerHealthSnapshot(): Promise<IndexerHealthSnapshot
     { data: factoryCursorRows, error: factoryCursorError },
     unmatchedTotal,
     unmatchedStale,
+    eventFailureTotal,
+    eventFailureStale,
     chainHead,
   ] = await Promise.all([
     db
@@ -228,6 +251,10 @@ export async function readIndexerHealthSnapshot(): Promise<IndexerHealthSnapshot
       .order("updated_at", { ascending: false }),
     countUnmatchedSubmissions(db),
     countUnmatchedSubmissions(db, {
+      olderThanIso: staleOlderThanIso,
+    }),
+    countIndexerEventFailures(db),
+    countIndexerEventFailures(db, {
       olderThanIso: staleOlderThanIso,
     }),
     publicClient.getBlockNumber(),
@@ -268,6 +295,11 @@ export async function readIndexerHealthSnapshot(): Promise<IndexerHealthSnapshot
     unmatchedSubmissions: {
       total: unmatchedTotal,
       stale: unmatchedStale,
+      staleThresholdMinutes,
+    },
+    eventFailures: {
+      total: eventFailureTotal,
+      stale: eventFailureStale,
       staleThresholdMinutes,
     },
   });

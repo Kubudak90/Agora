@@ -14,9 +14,14 @@ import {
   parseChallengeCreationCall,
 } from "../factory.js";
 import { processChallengeLog } from "../indexer/challenge-events.js";
-import { persistChallengeCursors } from "../indexer/cursors.js";
+import {
+  persistChallengeCursors,
+  rewindChallengeCursorsForReorg,
+} from "../indexer/cursors.js";
 import { processFactoryLog } from "../indexer/factory-events.js";
 import { DEFAULT_INDEXER_POLLING_CONFIG } from "../indexer/polling.js";
+import { shouldPreserveProjectedPayouts } from "../indexer/settlement.js";
+import { reprojectChallengeSubmissions } from "../indexer/submissions.js";
 
 type FakeIndexedEvent = {
   tx_hash: string;
@@ -40,12 +45,14 @@ function createFakeDb() {
   const challengeRows = new Map<string, FakeChallengeRow>();
   const challengePayouts = new Map<string, Array<Record<string, unknown>>>();
   const indexerCursors = new Map<string, string>();
+  const indexerEventFailures = new Map<string, Record<string, unknown>>();
 
   return {
     indexedEvents,
     challengeRows,
     challengePayouts,
     indexerCursors,
+    indexerEventFailures,
     async rpc(name: string, args: Record<string, unknown>) {
       if (name === "replace_challenge_payouts") {
         const challengeId = String(args.p_challenge_id);
@@ -157,32 +164,44 @@ function createFakeDb() {
       if (table === "challenge_payouts") {
         return {
           select() {
-            return {
-              eq(_challengeColumn: string, challengeId: string) {
-                return {
-                  eq(_solverColumn: string, solverAddress: string) {
-                    return {
-                      eq(_rankColumn: string, rank: number) {
-                        return {
-                          async maybeSingle() {
-                            const rows =
-                              challengePayouts.get(challengeId) ?? [];
-                            const match =
-                              rows.find(
-                                (row) =>
-                                  String(row.solver_address) ===
-                                    solverAddress.toLowerCase() &&
-                                  Number(row.rank) === rank,
-                              ) ?? null;
-                            return { data: match, error: null };
-                          },
-                        };
-                      },
-                    };
-                  },
-                };
+            let challengeId: string | null = null;
+            let solverAddress: string | null = null;
+            let rank: number | null = null;
+
+            const query = {
+              eq(column: string, value: string | number) {
+                if (column === "challenge_id") {
+                  challengeId = String(value);
+                }
+                if (column === "solver_address") {
+                  solverAddress = String(value);
+                }
+                if (column === "rank") {
+                  rank = Number(value);
+                }
+                return query;
+              },
+              order() {
+                return query;
+              },
+              async maybeSingle() {
+                const rows = challengePayouts.get(challengeId ?? "") ?? [];
+                const match =
+                  rows.find(
+                    (row) =>
+                      String(row.solver_address) ===
+                        (solverAddress ?? "").toLowerCase() &&
+                      Number(row.rank) === rank,
+                  ) ?? null;
+                return { data: match, error: null };
+              },
+              then(resolve: (value: unknown) => void) {
+                const rows = challengePayouts.get(challengeId ?? "") ?? [];
+                resolve({ data: rows, error: null });
               },
             };
+
+            return query;
           },
           upsert(payload: Record<string, unknown>) {
             return {
@@ -251,6 +270,26 @@ function createFakeDb() {
 
       if (table === "indexer_cursors") {
         return {
+          select() {
+            return {
+              like(_column: string, prefix: string) {
+                return {
+                  order() {
+                    const rows = [...indexerCursors.entries()]
+                      .filter(([cursorKey]) =>
+                        cursorKey.startsWith(prefix.replace("%", "")),
+                      )
+                      .map(([cursor_key, block_number]) => ({
+                        cursor_key,
+                        block_number,
+                        updated_at: null,
+                      }));
+                    return Promise.resolve({ data: rows, error: null });
+                  },
+                };
+              },
+            };
+          },
           async upsert(payload: {
             cursor_key: string;
             block_number: string;
@@ -258,6 +297,88 @@ function createFakeDb() {
           }) {
             indexerCursors.set(payload.cursor_key, payload.block_number);
             return { error: null };
+          },
+        };
+      }
+
+      if (table === "indexer_event_failures") {
+        return {
+          insert(payload: Record<string, unknown>) {
+            return {
+              select() {
+                return {
+                  async single() {
+                    const key = `${payload.tx_hash}:${payload.log_index}`;
+                    if (indexerEventFailures.has(key)) {
+                      return {
+                        data: null,
+                        error: {
+                          code: "23505",
+                          message: "duplicate key value",
+                        },
+                      };
+                    }
+                    indexerEventFailures.set(key, payload);
+                    return { data: payload, error: null };
+                  },
+                };
+              },
+            };
+          },
+          select() {
+            return {
+              eq(_column: string, txHash: string) {
+                return {
+                  eq(_nestedColumn: string, logIndex: number) {
+                    return {
+                      async maybeSingle() {
+                        return {
+                          data:
+                            indexerEventFailures.get(`${txHash}:${logIndex}`) ??
+                            null,
+                          error: null,
+                        };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+          update(payload: Record<string, unknown>) {
+            return {
+              eq(_column: string, txHash: string) {
+                return {
+                  eq(_nestedColumn: string, logIndex: number) {
+                    return {
+                      select() {
+                        return {
+                          async single() {
+                            const key = `${txHash}:${logIndex}`;
+                            const current = indexerEventFailures.get(key) ?? {};
+                            const next = { ...current, ...payload };
+                            indexerEventFailures.set(key, next);
+                            return { data: next, error: null };
+                          },
+                        };
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+          delete() {
+            return {
+              eq(_column: string, txHash: string) {
+                return {
+                  eq(_nestedColumn: string, logIndex: number) {
+                    indexerEventFailures.delete(`${txHash}:${logIndex}`);
+                    return Promise.resolve({ error: null });
+                  },
+                };
+              },
+            };
           },
         };
       }
@@ -648,48 +769,169 @@ test("PayoutAllocated accepts numeric rank values and stores payout rows", async
   );
 });
 
-test("retry-exhausted challenge events fail loud instead of being marked indexed", async () => {
-  const db = createFakeDb();
-  const txHash = `0x${"9".repeat(64)}` as `0x${string}`;
+test("shouldPreserveProjectedPayouts keeps projected payouts when a canonical rebuild is empty", () => {
+  assert.equal(
+    shouldPreserveProjectedPayouts({
+      existingRows: [
+        {
+          challenge_id: "challenge-1",
+          solver_address: "0xsolver",
+          winning_on_chain_sub_id: 0,
+          rank: 1,
+          amount: 1,
+          claimed_at: null,
+          claim_tx_hash: null,
+        },
+      ],
+      canonicalRows: [],
+    }),
+    true,
+  );
+  assert.equal(
+    shouldPreserveProjectedPayouts({
+      existingRows: [],
+      canonicalRows: [],
+    }),
+    false,
+  );
+});
+
+test("reprojectChallengeSubmissions collects the full snapshot before deleting projected rows", async () => {
+  const calls: string[] = [];
 
   await assert.rejects(
     () =>
-      processChallengeLog({
-        db: db as never,
-        publicClient: {
-          async getBlock() {
-            throw new Error("network timeout");
-          },
-        } as never,
+      reprojectChallengeSubmissions({
+        db: {} as never,
         challenge: {
-          id: "challenge-retry",
-          contract_address: "0x0000000000000000000000000000000000000007",
-          tx_hash: txHash,
-          status: CHALLENGE_STATUS.finalized,
+          id: "challenge-reproject",
+          contract_address: "0x0000000000000000000000000000000000000011",
+          tx_hash: `0x${"4".repeat(64)}`,
+          status: CHALLENGE_STATUS.scoring,
         },
-        pollingConfig: {
-          ...DEFAULT_INDEXER_POLLING_CONFIG,
-          retryableEventMaxAttempts: 1,
+        blockNumber: 500n,
+        getChallengeSubmissionCountImpl: async () => 3n,
+        getOnChainSubmissionImpl: async (_address, subId) => {
+          calls.push(`read:${subId.toString()}`);
+          if (subId === 2n) {
+            throw new Error("rpc failed");
+          }
+          return {
+            solver: "0x0000000000000000000000000000000000000012",
+            resultHash: "0xhash",
+            proofBundleHash: "0xproof",
+            score: 0n,
+            scored: false,
+            submittedAt: 1_700_000_000n,
+          };
         },
-        log: {
-          eventName: "Claimed",
-          args: {
-            claimant: "0x0000000000000000000000000000000000000008",
-          },
-          transactionHash: txHash,
-          logIndex: 11,
-          blockNumber: 458n,
-          blockHash: `0x${"a".repeat(64)}`,
+        getSubmissionByChainIdImpl: async () => null,
+        deleteSubmissionsFromOnChainSubIdImpl: async () => {
+          calls.push("delete");
         },
-        fromBlock: 450n,
-        challengeFromBlock: 450n,
-        challengeCursorKey: "challenge-retry",
-        challengePersistTargets: new Map(),
+        projectOnChainSubmissionFromRegistrationImpl: async () => {
+          calls.push("project");
+          return null;
+        },
       }),
-    /Retryable challenge event exhausted max attempts/,
+    /rpc failed/,
   );
 
+  assert.deepEqual(calls, ["read:0", "read:1", "read:2"]);
+});
+
+test("non-retryable challenge events stay unindexed and are tracked for replay", async () => {
+  const db = createFakeDb();
+  const txHash = `0x${"7".repeat(64)}` as `0x${string}`;
+  const challengePersistTargets = new Map<string, bigint>();
+
+  const result = await processChallengeLog({
+    db: db as never,
+    publicClient: {} as never,
+    challenge: {
+      id: "challenge-stuck",
+      contract_address: "0x0000000000000000000000000000000000000007",
+      tx_hash: txHash,
+      status: CHALLENGE_STATUS.open,
+    },
+    pollingConfig: {
+      ...DEFAULT_INDEXER_POLLING_CONFIG,
+      replayWindowBlocks: 25n,
+    },
+    log: {
+      eventName: "StatusChanged",
+      args: {
+        toStatus: "broken",
+      },
+      transactionHash: txHash,
+      logIndex: 13,
+      blockNumber: 458n,
+      blockHash: `0x${"a".repeat(64)}`,
+    },
+    fromBlock: 450n,
+    challengeFromBlock: 450n,
+    challengeCursorKey:
+      "challenge:8453:0x0000000000000000000000000000000000000007",
+    challengePersistTargets,
+  });
+
+  assert.equal(result.needsRepair, false);
+  assert.equal(db.indexedEvents.get(`${txHash}:13`), undefined);
+  assert.equal(
+    challengePersistTargets.get(
+      "challenge:8453:0x0000000000000000000000000000000000000007",
+    ),
+    433n,
+  );
+  assert.equal(
+    db.indexerEventFailures.get(`${txHash}:13`)?.event_name,
+    "StatusChanged",
+  );
+});
+
+test("retry-exhausted challenge events stay unindexed and remain visible for repair", async () => {
+  const db = createFakeDb();
+  const txHash = `0x${"9".repeat(64)}` as `0x${string}`;
+
+  const result = await processChallengeLog({
+    db: db as never,
+    publicClient: {
+      async getBlock() {
+        throw new Error("network timeout");
+      },
+    } as never,
+    challenge: {
+      id: "challenge-retry",
+      contract_address: "0x0000000000000000000000000000000000000007",
+      tx_hash: txHash,
+      status: CHALLENGE_STATUS.finalized,
+    },
+    pollingConfig: {
+      ...DEFAULT_INDEXER_POLLING_CONFIG,
+      retryableEventMaxAttempts: 1,
+    },
+    log: {
+      eventName: "Claimed",
+      args: {
+        claimant: "0x0000000000000000000000000000000000000008",
+      },
+      transactionHash: txHash,
+      logIndex: 11,
+      blockNumber: 458n,
+      blockHash: `0x${"a".repeat(64)}`,
+    },
+    fromBlock: 450n,
+    challengeFromBlock: 450n,
+    challengeCursorKey: "challenge-retry",
+    challengePersistTargets: new Map(),
+  });
+
+  assert.equal(result.needsRepair, false);
   assert.equal(db.indexedEvents.get(`${txHash}:11`), undefined);
+  assert.equal(
+    db.indexerEventFailures.get(`${txHash}:11`)?.event_name,
+    "Claimed",
+  );
 });
 
 test("retry-exhausted factory events fail loud instead of being marked indexed", async () => {
@@ -767,4 +1009,21 @@ test("persistChallengeCursors keeps the earliest explicit replay target", async 
   });
 
   assert.equal(db.indexerCursors.get("challenge:test:1"), "410");
+});
+
+test("rewindChallengeCursorsForReorg rewinds only challenge cursors beyond the safe block", async () => {
+  const db = createFakeDb();
+  db.indexerCursors.set("challenge:8453:0xaaa", "105");
+  db.indexerCursors.set("challenge:8453:0xbbb", "95");
+  db.indexerCursors.set("factory:8453:0xccc", "110");
+
+  await rewindChallengeCursorsForReorg({
+    db: db as never,
+    chainId: 8453,
+    rewindBlock: 95n,
+  });
+
+  assert.equal(db.indexerCursors.get("challenge:8453:0xaaa"), "95");
+  assert.equal(db.indexerCursors.get("challenge:8453:0xbbb"), "95");
+  assert.equal(db.indexerCursors.get("factory:8453:0xccc"), "110");
 });

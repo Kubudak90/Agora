@@ -166,11 +166,12 @@ Architecture boundary:
 
 - Clients now pre-register `submission_intents` before the on-chain submit. API submit confirmation still provides the fast path, but the indexer can also recover a `submissions` row directly from the reserved intent when the on-chain `solver` + `result_hash` match, and then create or revive the corresponding `score_jobs`.
 - Worker polls `score_jobs` but only claims jobs after the persisted `startScoring()` transition has landed and been projected into `challenges.status = scoring`, and only when the worker runtime matches the active scoring runtime version declared by the API.
+- Indexer claims a short-lived DB lease before each poll cycle so only one active process mutates projections and advances cursors for the current chain/factory runtime. Standby processes stay alive for deploy overlap but do not race the active writer.
 - Notification delivery is deliberately separate from scoring. The notification worker drains `agent_notification_outbox` and posts signed `payout.claimable` webhooks so payout callbacks are not blocked by scorer or oracle readiness.
 - Scorer is the Docker container itself (for example `ghcr.io/andymolecule/gems-match-scorer:v1`) — stateless, sandboxed, no network access. The orchestrator stages inputs; the executor service runs the container.
 - Official scorer images are public reproducibility artifacts. Keep the code and Dockerfile inspectable; keep hidden evaluation data out of the image.
 - One active contract generation at a time. Runtime envs should never mix multiple factory generations.
-- Worker and API coordinate through Supabase. `submission_intents` stages off-chain submission metadata, `score_jobs` drives scoring work, `agent_notification_endpoints` plus `agent_notification_outbox` drive payout webhooks, `worker_runtime_state` carries worker heartbeat/readiness, and `worker_runtime_control` remains a Fly rollout guard if API and worker machines drift briefly during a rolling deploy or manual recovery.
+- Worker and API coordinate through Supabase. `submission_intents` stages off-chain submission metadata, `score_jobs` drives scoring work, `agent_notification_endpoints` plus `agent_notification_outbox` drive payout webhooks, `worker_runtime_state` carries worker heartbeat/readiness, `worker_runtime_control` remains a Fly rollout guard if API and worker machines drift briefly during a rolling deploy or manual recovery, and `indexer_runtime_state` plus `indexer_event_failures` give the indexer a single-writer lease and durable stuck-event visibility.
 - Official scorer-template challenges should persist pinned image digests. The worker should only score from registry-backed official images, never from a host-local build that lacks a repo digest.
 - Read-side challenge visibility and write-side scoring readiness intentionally differ after the deadline. Use contract `status()` for public visibility decisions and `scoringStartedAt > 0` for score posting, dispute timing, finalization timing, and score-job eligibility.
 - Wallet/session consistency is enforced in the web app by a global wallet session bridge. If the connected wallet disconnects or changes to a different address, stale SIWE state is cleared instead of being reused accidentally.
@@ -252,6 +253,7 @@ Expected results:
 - API responses include `x-request-id`; if you pass one in the request header, the API preserves it for end-to-end correlation.
 - `/api/worker-health` reports a fresh worker heartbeat, `workers.healthy > 0`, `workers.healthyWorkersForActiveRuntimeVersion > 0`, and `sealing.workerReady=true` for the active `keyId`. It also exposes `sealing.publicKeyFingerprint`, `sealing.derivedPublicKeyFingerprint`, and `sealing.selfCheckOk` so hosted verification can confirm the worker private key still matches the API public key. `healthyWorkersNotOnActiveRuntimeVersion` is diagnostic only unless active healthy workers drop to zero.
 - `/api/worker-health` should not report `idle` when queued work exists. If `queued > 0` and `eligibleQueued = 0`, treat that as blocked scoring work and inspect the `startScoring()` boundary, queue backoff, and runtime alignment before assuming the worker is healthy.
+- `/api/indexer-health` reports both raw lag and stale operational backlog. Treat nonzero stale `eventFailures` as a projection incident even if block lag is low; the indexer is telling you a specific event is stuck, not just slow.
 - Authoring has no dedicated health endpoint. Validate it with a create/patch/publish canary and inspect API logs or session rows directly when investigating backlog or expiry issues.
 - `/api/submissions/public-key` returns `version:"sealed_submission_v2"` plus `publicKeyFingerprint` whenever sealing and the worker validation bridge are configured successfully.
 - `/internal/sealed-submissions/healthz` returns the worker `keyId`, `publicKeyFingerprint`, and `derivedPublicKeyFingerprint`; both fingerprints must match the API `publicKeyFingerprint`.
@@ -302,7 +304,7 @@ pnpm --filter @agora/executor start  # only when AGORA_SCORER_EXECUTOR_BACKEND=r
 Current production is intentionally split across hosts:
 
 - Vercel: `agora-web`
-- Fly: `agora-runtime-prod` with `app`, `worker`, and `indexer` process groups
+- Fly: `agora-runtime-prod` with `app`, `worker`, `notifications`, and `indexer` process groups
 - Docker-capable host or service: `agora-executor`
 
 Vercel redeploys directly from GitHub `main` via its native integration. Fly runtime services should roll forward through [`Deploy Fly Runtime`](/Users/changyuesin/Agora/.github/workflows/deploy-fly-runtime.yml), then the hosted verification flow from [Deployment](deployment.md) waits for the intended API release metadata, checks schema compatibility, verifies hosted health, and only then treats the runtime as aligned. The executor should be treated as infrastructure: update it when the executor service itself changes, not on every app commit.
@@ -320,7 +322,7 @@ Recommended steady-state settings:
 
 - App name: `agora-runtime-prod`
 - Primary region: `sin`
-- Runtime process groups: `app`, `worker`, `indexer`
+- Runtime process groups: `app`, `worker`, `notifications`, `indexer`
 - Platform liveness route: `/healthz`
 - Shared runtime release identity: `AGORA_EXPECT_RELEASE_METADATA=true`
 - Public API URL derived from the Fly app name

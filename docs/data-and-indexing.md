@@ -301,6 +301,10 @@ erDiagram
 
 - **indexed_events** — Deduplication table keyed on `(tx_hash, log_index)`. Prevents reprocessing of already-handled events. Also used for health monitoring by comparing `block_number` against chain head.
 
+- **indexer_runtime_state** — Operational lease table. The indexer claims a short-lived lease here before each poll cycle so only one active process mutates projections and advances cursors for the current chain/factory runtime.
+
+- **indexer_event_failures** — Operational failure ledger for stuck or retrying indexer events. Failed projections are recorded here and surfaced through `/api/indexer-health` so failures survive restarts instead of disappearing into logs.
+
 - **score_jobs** — Worker coordination table. States: `queued` → `running` → `scored` | `failed` | `skipped`. Includes lease management via `locked_at`, `locked_by`, and stale-lease recovery. `max_attempts` defaults to 5. `next_attempt_at` gates delayed retries. Jobs are only created or revived after a `submissions` row has both the on-chain fields and the linked registered metadata (`submission_cid`, `submission_intent_id`). `skipped` means the submission exceeded per-challenge or per-solver scoring limits.
 
 - **worker_runtime_state** — Worker heartbeat and readiness table. Each scoring worker publishes `worker_id`, `host`, `runtime_version`, scorer-backend readiness, sealing readiness, and `last_error`. The `executor_ready` column means “the configured scorer execution backend is ready,” regardless of whether that backend is local Docker in dev or the remote executor in production. The API reads this table for `/api/worker-health` and runtime-mismatch detection.
@@ -369,11 +373,13 @@ flowchart TB
 
 - **Polls every 30 seconds** using `getLogs` against the active factory and the active challenge set only: `open`, `scoring`, `disputed`, and `finalized` challenges with unclaimed payouts.
 - **Confirmation depth:** Controlled by `AGORA_INDEXER_CONFIRMATION_DEPTH` (default 3). Events are only committed to the DB once they have this many confirmations, reducing reorg risk.
+- **Single active writer** — the indexer claims a DB lease before each poll cycle. If another process already holds the lease, the standby process waits instead of racing to process the same range.
 - **Deduplication** via the `indexed_events` table. Each event is keyed on `(tx_hash, log_index)`. `block_hash` is also stored for replay diagnostics and shallow reorg analysis. If the key already exists, the event handler is skipped.
-- **Idempotent writes** — The indexer is safe to replay. Re-running the same block range produces the same DB state. UPSERTs and conditional writes ensure no duplicate or conflicting rows.
+- **Monotonic repair and replay** — destructive repair paths only mutate the DB after a complete replacement snapshot has been collected. Settlement repair will not replace non-empty projected payouts with an empty canonical payout set for a finalized challenge, and submission reprojection collects the full on-chain snapshot before deleting projected rows.
 - **Implementation is split by concern** — `indexer.ts` owns polling and cursor coordination; `factory-events.ts` projects `ChallengeCreated`; `challenge-events.ts` owns challenge-log idempotency and retry dispatch; `submissions.ts` owns submission projection and intent-backed recovery; `settlement.ts` owns status, payouts, claims, and targeted reconcile; `cursors.ts` owns challenge cursor bootstrap/persist.
 - **Hot path is event-driven** — submissions, scores, payout allocations, settlement winner fields, and claim state are updated directly from challenge events. Full `reconcileChallengeProjection()` is reserved for targeted drift repair or explicit operator repair.
-- **Replay scope is split** — the factory cursor retains a replay window for reorg safety, while quiet challenge cursors advance to the exact next block by default and only rewind when that challenge actually fails.
+- **Replay scope is split** — the factory cursor retains a replay window for reorg safety, while quiet challenge cursors advance to the exact next block by default and only rewind when that challenge actually fails. Reorg rewind applies to both the factory cursor and any challenge cursors that have advanced past the safe block.
+- **Stuck events stay visible** — failed factory or challenge events are recorded in `indexer_event_failures` and remain eligible for replay. The indexer does not silently mark first-failure projection bugs as permanently done.
 - **`AGORA_INDEXER_START_BLOCK`** must be set for new factory deployments. This tells the indexer where to begin scanning. Without it, the indexer will not know which blocks to poll for the new factory's events.
 
 ---
@@ -399,6 +405,7 @@ flowchart TB
 
 - **Endpoint:** `GET /api/indexer-health`
 - Compares the finalized chain head against the factory **high-water cursor**, not the replay cursor. This prevents the replay window from showing up as false lag.
+- Also reports stale unmatched submissions and stale `indexer_event_failures`, so a stuck projection bug shows up as degraded health even when raw block lag is low.
 - **States:**
   - `ok` — 20 blocks or fewer behind chain head
   - `warning` — 20-120 blocks behind
@@ -449,7 +456,7 @@ When the indexer falls behind, processes stale data, or a new factory is deploye
 - `--from-block` rewinds factory + challenge cursors for the active chain to the specified block number. The indexer will re-scan from that point on its next poll cycle.
 - `--dry-run` shows what would be replayed without writing to the database.
 - `--purge-indexed-events` deletes rows from `indexed_events` for the replayed range, forcing event handlers to run again even for previously processed events. Use this when you suspect corrupted projections.
-- `repair-challenge` rebuilds one challenge projection from chain state at the current confirmed tip. Use this for challenge-local drift without replaying the whole factory.
+- `repair-challenge` rebuilds one challenge projection from chain state at the current confirmed tip. Use this for challenge-local drift without replaying the whole factory. Repair is monotonic: it collects replacement state first and avoids destructive payout replacement when the canonical settlement snapshot is incomplete.
 
 ### When to reindex
 

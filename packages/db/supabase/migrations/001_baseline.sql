@@ -8,7 +8,7 @@ returns text
 language sql
 stable
 as $$
-  select 'agora-runtime:2026-03-30:agent-public-identity-v1'::text;
+  select 'agora-runtime:2026-03-31:indexer-hardening-v1'::text;
 $$;
 
 create table challenges (
@@ -154,7 +154,11 @@ create table submissions (
   tx_hash text not null,
   trace_id text,
   constraint submissions_solver_address_lowercase_check
-    check (solver_address = lower(solver_address))
+    check (solver_address = lower(solver_address)),
+  constraint submissions_scored_has_score_check
+    check (scored = false or score is not null),
+  constraint submissions_scored_has_scored_at_check
+    check (scored = false or scored_at is not null)
 );
 
 create unique index idx_submissions_unique
@@ -262,6 +266,42 @@ create table indexer_cursors (
 
 create index idx_indexer_cursors_updated_at
   on indexer_cursors(updated_at desc);
+
+create table indexer_runtime_state (
+  lease_key text primary key,
+  holder_id text not null,
+  expires_at timestamptz not null,
+  acquired_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index idx_indexer_runtime_state_expires
+  on indexer_runtime_state(expires_at desc);
+
+create table indexer_event_failures (
+  tx_hash text not null,
+  log_index integer not null,
+  scope text not null,
+  cursor_key text not null,
+  challenge_id uuid references challenges(id) on delete set null,
+  event_name text not null,
+  block_number bigint not null,
+  attempts integer not null default 1,
+  last_error text not null,
+  first_seen_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  primary key (tx_hash, log_index),
+  constraint indexer_event_failures_scope_check
+    check (scope in ('factory', 'challenge')),
+  constraint indexer_event_failures_attempts_check
+    check (attempts > 0)
+);
+
+create index idx_indexer_event_failures_last_seen
+  on indexer_event_failures(last_seen_at desc);
+
+create index idx_indexer_event_failures_challenge
+  on indexer_event_failures(challenge_id);
 
 create table score_jobs (
   id uuid primary key default gen_random_uuid(),
@@ -981,5 +1021,38 @@ begin
     challenge_payouts.claim_tx_hash,
     challenge_payouts.created_at,
     challenge_payouts.updated_at;
+end;
+$$;
+
+create or replace function claim_indexer_runtime_lease(
+  p_lease_key text,
+  p_holder_id text,
+  p_expires_at timestamptz
+)
+returns boolean
+language plpgsql
+as $$
+declare
+  v_rows integer := 0;
+begin
+  insert into indexer_runtime_state (
+    lease_key,
+    holder_id,
+    expires_at
+  )
+  values (
+    p_lease_key,
+    p_holder_id,
+    p_expires_at
+  )
+  on conflict (lease_key) do update
+    set holder_id = excluded.holder_id,
+        expires_at = excluded.expires_at,
+        updated_at = now()
+    where indexer_runtime_state.holder_id = excluded.holder_id
+       or indexer_runtime_state.expires_at <= now();
+
+  get diagnostics v_rows = row_count;
+  return v_rows > 0;
 end;
 $$;

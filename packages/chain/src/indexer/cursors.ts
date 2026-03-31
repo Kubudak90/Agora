@@ -1,5 +1,9 @@
 import { buildChallengeCursorKey } from "@agora/common";
-import { getIndexerCursor, setIndexerCursor } from "@agora/db";
+import {
+  getIndexerCursor,
+  listIndexerCursorsByPrefix,
+  setIndexerCursor,
+} from "@agora/db";
 import { indexerLogger } from "../observability.js";
 import {
   type IndexerPollingConfig,
@@ -79,13 +83,14 @@ export async function loadChallengeCursor(input: {
       resolvedChallengeKeys.add(challengeCursorKey);
     } catch {
       challengeFromBlock = fromBlock;
+      resolvedChallengeKeys.add(challengeCursorKey);
       indexerLogger.warn(
         {
           event: "indexer.challenge_cursor.bootstrap_failed",
           challengeId: challenge.id,
           challengeAddress,
         },
-        "Skipping cursor persist for challenge with failed bootstrap",
+        "Failed to resolve the challenge bootstrap cursor; persisting the global cursor fallback",
       );
     }
   }
@@ -116,5 +121,23 @@ export async function persistChallengeCursors(input: {
     const persistTarget =
       challengePersistTargets.get(challengeKey) ?? quietReplayBlock;
     await setIndexerCursor(db, challengeKey, persistTarget);
+  }
+}
+
+export async function rewindChallengeCursorsForReorg(input: {
+  db: DbClient;
+  chainId: number;
+  rewindBlock: bigint;
+}) {
+  const challengeCursorPrefix = `challenge:${input.chainId}:`;
+  const challengeCursors = await listIndexerCursorsByPrefix(
+    input.db,
+    challengeCursorPrefix,
+  );
+
+  for (const cursor of challengeCursors) {
+    if (cursor.block_number > input.rewindBlock) {
+      await setIndexerCursor(input.db, cursor.cursor_key, input.rewindBlock);
+    }
   }
 }

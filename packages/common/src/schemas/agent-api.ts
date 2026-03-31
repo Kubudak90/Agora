@@ -321,6 +321,16 @@ export const indexerHealthResponseSchema = z.object({
     factoryAddress: addressSchema,
     usdcAddress: addressSchema,
   }),
+  unmatchedSubmissions: z.object({
+    total: z.number().int().nonnegative(),
+    stale: z.number().int().nonnegative(),
+    staleThresholdMinutes: z.number().int().nonnegative(),
+  }),
+  eventFailures: z.object({
+    total: z.number().int().nonnegative(),
+    stale: z.number().int().nonnegative(),
+    staleThresholdMinutes: z.number().int().nonnegative(),
+  }),
   checkedAt: z.string(),
 });
 
